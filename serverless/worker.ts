@@ -390,7 +390,11 @@ async function handleUninstallAuthVerify(request: Request, env: Env): Promise<Re
  * Generous next to a handler's handful of KV round trips, and finite, which is the whole point.
  * Overridable per call so a test can use milliseconds instead of seconds.
  */
-export const MUTATION_QUEUE_WAIT_MS = 5000;
+// NOT exported: a module worker may only export handlers.
+// `export const` here made workerd refuse to start the whole worker
+// ("Incorrect type for map entry … not of type 'function or ExportedHandler'"),
+// so `wrangler deploy` would have taken the backend down, not degraded it.
+const MUTATION_QUEUE_WAIT_MS = 5000;
 
 let mutationChain: Promise<unknown> = Promise.resolve();
 let mutationQueueStalls = 0;
@@ -2047,7 +2051,8 @@ import { runAlertTick, sendNotification } from './alerts';
 import { backupFailed, listBackups, readBackup, restoreBackup, writeBackup } from './backup';
 
 /** The backup hour, UTC. Retention/alerts are hourly; the full export is daily. */
-export const BACKUP_HOUR_UTC = 3;
+// NOT exported, for the same reason as MUTATION_QUEUE_WAIT_MS above.
+const BACKUP_HOUR_UTC = 3;
 
 /**
  * True when this tick should write a backup.
