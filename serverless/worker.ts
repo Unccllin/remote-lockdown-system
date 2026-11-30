@@ -1622,6 +1622,17 @@ ${configB64}
     Get-VerifiedFile -Url '${serverUrl}/api/download/agent' -Dest "$work\\lockdown-agent.exe"
     Get-VerifiedFile -Url '${serverUrl}/api/download/agent-installer' -Dest "$work\\lockdown-installer.exe"
 
+    # 2b. Stage the pinned update-verification key BESIDE the installer, which is where
+    #     staged_update_public_key() looks for a frozen exe. Without this the device installs
+    #     unpinned and reports update_verification 'sha256-only' — a hash served by the same
+    #     server proves nothing about who produced the bytes. A missing key is a degraded
+    #     install, not a failed one, so the 404 is tolerated and named.
+    try {
+        Get-VerifiedFile -Url '${serverUrl}/api/download/update-key' -Dest "$work\\update_signing.pub"
+    } catch {
+        Write-Warning "No update key available ($($_.Exception.Message)) - this device will verify updates by hash only."
+    }
+
     # 3. Hand off. --config-file installs from the baked config: it normalises
     #    the config, creates the lockdown folder, installs the scheduled task and
     #    run key, applies tamper protection and verifies check-in.
@@ -2543,6 +2554,16 @@ async function handleEnrollSetupCommand(request: Request, env: Env): Promise<Res
       return handleDownloadBinary(env, 'agent-installer');
     }
 
+    // The pinned update-verification key. The installer looks for `update_signing.pub` BESIDE
+    // itself (`staged_update_public_key()` -> `Path(sys.executable).parent`), and the generated
+    // scripts download the installer into a temp directory — so without this route a serverless
+    // enrolment can never stage a key, and every device reports `update_verification:
+    // 'sha256-only'` (measured on both live devices). Serving it here is what makes pinning
+    // possible without rebuilding the installers.
+    if (path === '/api/download/update-key' && method === 'GET') {
+      return handleUpdateKeyDownload(env);
+    }
+
     if (path === '/api/download/lockscreen' && method === 'GET') {
       return handleDownloadBinary(env, 'lockscreen');
     }
@@ -3215,6 +3236,36 @@ async function readBinary(env: Env, key: string): Promise<ArrayBuffer | null> {
   if (!env.BINARIES) return null;
   const object = await env.BINARIES.get(key);
   return object ? object.arrayBuffer() : null;
+}
+
+/**
+ * GET /api/download/update-key — the pinned Ed25519 public key, as PEM text.
+ *
+ * Not a PE image, so it does not go through `handleDownloadBinary` (which labels everything
+ * `application/vnd.microsoft.portable-executable`). It carries `x-content-sha256` like the other
+ * downloads, so a generated script can verify it before staging; a missing key is a degraded
+ * (hash-only) install, not a failed one, and the scripts treat it that way.
+ */
+async function handleUpdateKeyDownload(env: Env): Promise<Response> {
+  const data = await readBinary(env, 'binary:update-key');
+  if (!data) {
+    return errorResponse(
+      'Update key not published — enrolments will be SHA-256-verified only. ' +
+        'Publish it with `wrangler kv key put binary:update-key --path update_signing.pub`.',
+      404,
+    );
+  }
+  const digest = await sha256HexBytes(data);
+  return new Response(data, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/x-pem-file',
+      'Content-Disposition': 'attachment; filename="update_signing.pub"',
+      'Content-Length': String(data.byteLength),
+      'x-content-sha256': digest,
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
 }
 
 async function handleDownloadBinary(env: Env, name: string): Promise<Response> {

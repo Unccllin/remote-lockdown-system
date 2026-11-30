@@ -2247,7 +2247,12 @@ describe('Serverless Worker', () => {
       expect(script).toContain('unverifiable binary');
       // Both artefacts are verified: the agent and the installer it runs.
       const verified = script.match(/Get-VerifiedFile -Url/g) ?? [];
-      expect(verified.length).toBe(2);
+      // Three now: the agent, the CLI installer, and the pinned update key that has to sit
+      // beside the installer for `staged_update_public_key()` to find it (S375 — without it
+      // every device installs unpinned and reports update_verification 'sha256-only').
+      expect(verified.length).toBe(3);
+      expect(script).toContain('/api/download/update-key');
+      expect(script).toContain('update_signing.pub');
     });
 
     it('keeps one generated-install template, not one per route', async () => {
@@ -4820,6 +4825,29 @@ describe('D-210: PBL route integration', () => {
       expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
       expect(await digestOf(new Uint8Array(await new Response(bytes).arrayBuffer())))
         .toBe(await digestOf(bytes));
+    });
+  });
+
+  describe('GET /api/download/update-key', () => {
+    it('serves the pinned key as PEM with a digest the script can verify', async () => {
+      const pem = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----\n';
+      await env.LOCKDOWN_KV.put('binary:update-key', pem);
+
+      const resp = await worker.fetch(makeRequest('GET', '/api/download/update-key'), env);
+      expect(resp.status).toBe(200);
+      expect(resp.headers.get('Content-Type')).toContain('pem');
+      // The generated scripts verify this header before staging the key (Get-VerifiedFile).
+      expect(resp.headers.get('x-content-sha256')).toMatch(/^[0-9a-f]{64}$/);
+      expect(await resp.text()).toBe(pem);
+    });
+
+    it('names the publish command when no key is published, instead of 404ing silently', async () => {
+      const resp = await worker.fetch(makeRequest('GET', '/api/download/update-key'), env);
+      const body: any = await parseResponse(resp);
+
+      expect(resp.status).toBe(404);
+      expect(body.error).toContain('binary:update-key');
+      expect(body.error).toContain('SHA-256-verified only');
     });
   });
 

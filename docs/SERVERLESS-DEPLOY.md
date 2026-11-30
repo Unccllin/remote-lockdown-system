@@ -53,6 +53,33 @@ npx wrangler secret put BACKUP_ENCRYPT_KEY          # openssl rand -hex 32
 # npx wrangler secret put GOOGLE_API_KEY
 ```
 
+### Publish the update-verification key (otherwise every device is hash-only)
+
+The agent verifies updates against a **pinned Ed25519 public key**, and the installer only finds
+that key if `update_signing.pub` sits *beside the installer* when it runs
+(`agent/installer.py:staged_update_public_key()` → `Path(sys.executable).parent`). The generated
+install scripts now download it from `/api/download/update-key`, so the key has to be published:
+
+```
+npx wrangler kv key put --binding=LOCKDOWN_KV binary:update-key \
+  --path ~/.lockdown-secrets/update_signing.pub --remote
+```
+
+Without it, enrolment still succeeds but each device reports `update_verification: 'sha256-only'`
+at check-in — meaning its only check on a future update is a hash served by the same server that
+serves the bytes, which proves nothing about who produced them. Measured 2026-11-30: both live
+devices were in exactly that state, because nothing in the serverless path ever staged the key.
+
+The private half (`~/.lockdown-secrets/update_signing.key`, mode 600, gitignored) is the fleet's
+update trust root. It belongs in the `UPDATE_SIGNING_KEY` repo secret so releases sign their
+metadata; **set that secret before pinning devices**, because a pinned device refuses an unsigned
+release. Losing the key means no agent can ever be updated; leaking it means arbitrary code on
+every device.
+
+**Proves**: `/api/download/update-key` returns the same bytes (`x-content-sha256` matches
+`sha256sum update_signing.pub`), and a device enrolled afterwards reports
+`update_verification: 'signature'`.
+
 **Proves**: nothing yet — secrets are only exercised by the smoke in step 6.
 
 One more must not be confused, and it is silent:
