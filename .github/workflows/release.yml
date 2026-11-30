@@ -258,7 +258,13 @@ jobs:
   # ---------------------------------------------------------------------------
   publish-checksums:
     name: Publish Checksums
-    needs: publish-agent-binaries
+    # Also waits for the app jobs: SHA256SUMS covered only the agent/watchdog/recovery binaries
+    # for three releases in a row, because the per-platform files come from `sha256sum lockdown-*`
+    # in publish-agent-binaries and the Electron installers are published by their own jobs. A
+    # checksum file that silently omits the thing a user double-clicks is worse than none — it
+    # reads as "verified". Serialising these costs a few minutes; omitting them cost three
+    # releases of unanswered "no checksum for the installer".
+    needs: [publish-agent-binaries, release-windows, publish-macos, release-linux]
     runs-on: ubuntu-latest
     # Only this job publishes; everything else stays read-only.
     permissions:
@@ -281,9 +287,35 @@ jobs:
             --dir ./checksums \
             --clobber
 
+      - name: Download admin app installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          gh release download "$REF_NAME" \
+            --pattern "remote-lockdown-admin-*" \
+            --dir ./admin \
+            --clobber
+          ls -l ./admin
+
       - name: Merge checksums
         run: |
           cat checksums/SHA256SUMS-* > SHA256SUMS
+          # Hash the installers a user actually runs. .blockmap and latest*.yml are deliberately
+          # excluded: one is a differential-update index, the others are update manifests.
+          cd admin
+          for f in remote-lockdown-admin-*.exe remote-lockdown-admin-*.msi \
+                   remote-lockdown-admin-*.dmg remote-lockdown-admin-*.AppImage; do
+            [ -e "$f" ] || continue
+            sha256sum "$f" >> ../SHA256SUMS
+          done
+          cd ..
+          # A gate that can silently omit the artefact is the bug this step fixes, so fail loudly
+          # if nothing was hashed rather than publishing a file that looks complete.
+          if ! grep -q 'remote-lockdown-admin-' SHA256SUMS; then
+            echo "::error::no admin installer found in the release — SHA256SUMS would cover no app"
+            exit 1
+          fi
           echo "=== Merged SHA256SUMS ==="
           cat SHA256SUMS
 
