@@ -374,15 +374,46 @@ jobs:
             --clobber
           ls -l staging
 
+      - name: Read the agent's own version
+        id: agentver
+        run: |
+          set -euo pipefail
+          # The advertised version MUST be the one a freshly-updated agent reports, which is
+          # AGENT_VERSION in agent/agent.py — not the release tag. Advertising the tag set
+          # update_available = compareVersions("1.0.5", "1.0.8") < 0 on v1.0.8, i.e. permanently
+          # true, because the updated binary still reports 1.0.5: every poll would offer an
+          # update that can never settle.
+          version=$(python3 - <<'PY'
+          import pathlib
+          import re
+          src = pathlib.Path('agent/agent.py').read_text()
+          match = re.search(r'^AGENT_VERSION\s*=\s*"([^"]+)"', src, re.M)
+          print(match.group(1) if match else '')
+          PY
+          )
+          if [ -z "$version" ]; then
+            echo "::error::AGENT_VERSION not found in agent/agent.py — refusing to publish metadata"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "agent version (what a device reports after updating): $version"
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$tag_version" != "$version" ]; then
+            echo "::warning title=Agent version lags the release::release $tag_version ships agent $version — no device will be offered an update. That is correct only when agent/ did not change."
+          fi
+
       - name: Sign the release metadata (per platform)
         env:
           # Ed25519 private key PEM. Absent => the metadata is published unsigned,
           # which a pinned agent refuses; that is a warning, not a silent success.
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           REF_NAME: ${{ github.ref_name }}
+          # Bound through env rather than interpolated into the script (zizmor:
+          # template-injection) and read from the previous step, not from the tag.
+          AGENT_VERSION: ${{ steps.agentver.outputs.version }}
         run: |
           set -euo pipefail
-          version="${REF_NAME#v}"
+          version="$AGENT_VERSION"
           args=("--version" "$version" "--out" "agent-release.json")
 
           # The platform keys must match X-Agent-Platform ("win"/"linux"), which is
