@@ -399,7 +399,10 @@ jobs:
           echo "agent version (what a device reports after updating): $version"
           tag_version="${GITHUB_REF_NAME#v}"
           if [ "$tag_version" != "$version" ]; then
-            echo "::warning title=Agent version lags the release::release $tag_version ships agent $version — no device will be offered an update. That is correct only when agent/ did not change."
+            msg="::warning title=Agent version lags the release::"
+            msg="${msg}release ${tag_version} ships agent ${version} — no device will be offered an update."
+            msg="${msg} That is correct only when agent/ did not change."
+            echo "$msg"
           fi
 
       - name: Sign the release metadata (per platform)
