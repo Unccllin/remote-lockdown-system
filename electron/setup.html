@@ -94,7 +94,11 @@
 
     <div class="config-box">
       <label for="worker-url">Cloudflare Worker URL</label>
-      <input type="text" id="worker-url" value="https://lockdown-serverless.mainacollins196.workers.dev" oninput="onUrlInput()">
+      <!-- Pre-filled with the /api suffix on purpose: normalization lives in
+           setup-wizard.js (normalizeWorkerUrl) and the value persisted is whatever the
+           successful test returns, but a prefill that already looks right stops an
+           operator from "correcting" it to the bare host. -->
+      <input type="text" id="worker-url" value="https://lockdown-serverless.mainacollins196.workers.dev/api" oninput="onUrlInput()">
       <div class="test-result" id="test-result"></div>
     </div>
 
@@ -103,9 +107,13 @@
 
   <script>
     let workerUrlValid = false;
+    // The normalized URL from the last successful test. Persisting this instead of the
+    // raw input keeps the /api rule in one place (setup-wizard.js), where it is tested.
+    let workerUrlNormalized = '';
 
     function onUrlInput() {
       workerUrlValid = false;
+      workerUrlNormalized = '';
       document.getElementById('test-result').textContent = '';
       document.getElementById('confirm-btn').disabled = true;
     }
@@ -128,6 +136,7 @@
           resultEl.textContent = '✓ Connected — serverless backend verified';
           resultEl.className = 'test-result ok';
           workerUrlValid = true;
+          workerUrlNormalized = result.workerUrl || url;
         } else {
           resultEl.textContent = '✗ ' + result.error;
           resultEl.className = 'test-result err';
@@ -143,13 +152,8 @@
 
     function confirm() {
       if (!workerUrlValid) return;
-      const url = document.getElementById('worker-url').value.trim();
-      // Normalize: ensure it ends with /api
-      let normalized = url;
-      if (!normalized.endsWith('/api')) {
-        normalized = normalized.replace(/\/$/, '') + '/api';
-      }
-      window.wizardAPI.confirmUrl(normalized);
+      const url = workerUrlNormalized || document.getElementById('worker-url').value.trim();
+      window.wizardAPI.confirmUrl(url);
     }
 
     // Auto-test URL on load and when user stops typing (debounced)

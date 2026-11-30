@@ -1,0 +1,25 @@
+# S374 — Electron wizard Worker-URL normalization + admin-installer doc drift
+# captured 2026-11-30T05:14:12Z from the WSL dev host
+
+## 1. Live Worker route shape (why the stored URL must end in /api)
+/health        404
+/api/health    200
+/devices       404
+/api/devices   401
+
+  /api/health body:
+  {"status":"ok","timestamp":"2026-11-30T05:14:14.171Z","serverless":true,"mutation_queue":{"stalls":0,"wait_ms":5000},"kv_inflight":{},"kv_stalls":{}}
+  /api/setup/status body:
+  {"setupComplete":true,"needsSetup":false,"admins":1}
+
+## 2. Old inline normalization (setup.html, pre-fix) vs normalizeWorkerUrl (post-fix)
+in=https://h.example.com        old=https://h.example.com/api        new=https://h.example.com/api
+in=https://h.example.com/       old=https://h.example.com/api        new=https://h.example.com/api
+in=https://h.example.com/api    old=https://h.example.com/api        new=https://h.example.com/api
+in=https://h.example.com/api/   old=https://h.example.com/api/api    new=https://h.example.com/api
+
+## 3. electron suite + coverage gate (cd electron && npm run test:coverage)
+All files           |   40.57 |    52.38 |   32.55 |   40.19 |                   
+ setup-wizard.js    |   61.22 |      100 |   22.22 |   60.86 | 22-67             
+Test Suites: 4 passed, 4 total
+Tests:       42 passed, 42 total

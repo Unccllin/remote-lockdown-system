@@ -1,4 +1,4 @@
-const { validateWorkerUrl } = require('../setup-wizard');
+const { validateWorkerUrl, normalizeWorkerUrl } = require('../setup-wizard');
 
 // Mock global fetch for Worker URL validation tests
 const originalFetch = global.fetch;
@@ -141,5 +141,61 @@ describe('validateWorkerUrl', () => {
 
     const result = await validateWorkerUrl('https://worker.example.com/');
     expect(result.ok).toBe(true);
+  });
+
+  it('returns the normalized URL so the caller never re-derives the /api rule', async () => {
+    mockFetch({
+      'https://worker.example.com/api/health': {
+        ok: true,
+        json: { status: 'ok', serverless: true },
+      },
+    });
+
+    const result = await validateWorkerUrl('https://worker.example.com/api/');
+    expect(result.ok).toBe(true);
+    expect(result.workerUrl).toBe('https://worker.example.com/api');
+  });
+});
+
+// The dashboard uses this value as an axios baseURL and requests bare paths (`/devices`),
+// while the Worker serves them under `/api` (measured on the live deployment: `/devices` 404,
+// `/api/devices` 401). A value with the wrong shape validates green and then fails every call.
+describe('normalizeWorkerUrl', () => {
+  it('appends /api to a bare host', () => {
+    expect(normalizeWorkerUrl('https://worker.example.com')).toBe(
+      'https://worker.example.com/api'
+    );
+  });
+
+  it('leaves a URL that already ends in /api alone', () => {
+    expect(normalizeWorkerUrl('https://worker.example.com/api')).toBe(
+      'https://worker.example.com/api'
+    );
+  });
+
+  it('adds exactly one /api when the input ends in a slash', () => {
+    expect(normalizeWorkerUrl('https://worker.example.com/')).toBe(
+      'https://worker.example.com/api'
+    );
+  });
+
+  it('does not produce /api/api when the input is /api/', () => {
+    // The previous inline implementation in setup.html tested `endsWith('/api')`, which is
+    // false for '…/api/', then stripped one slash and appended again — every call 404'd.
+    expect(normalizeWorkerUrl('https://worker.example.com/api/')).toBe(
+      'https://worker.example.com/api'
+    );
+  });
+
+  it('trims surrounding whitespace', () => {
+    expect(normalizeWorkerUrl('  https://worker.example.com  ')).toBe(
+      'https://worker.example.com/api'
+    );
+  });
+
+  it('returns an empty string for empty or missing input', () => {
+    expect(normalizeWorkerUrl('')).toBe('');
+    expect(normalizeWorkerUrl('   ')).toBe('');
+    expect(normalizeWorkerUrl(undefined)).toBe('');
   });
 });

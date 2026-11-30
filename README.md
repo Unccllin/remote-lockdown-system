@@ -24,15 +24,27 @@ the database is down — the React app handles API failures via error toasts.
 ### Option A: Install as Desktop App (Recommended)
 
 1. Download the installer from [GitHub Releases](https://github.com/unccllin/remote-lockdown-system/releases)
-   - **Windows:** `Remote-Lockdown-Admin-Setup-x.y.z.exe`
-   - **macOS:** `Remote-Lockdown-Admin-x.y.z.dmg`
-   - **Linux:** `Remote-Lockdown-Admin-x.y.z.AppImage`
-2. Run the installer and launch "Remote Lockdown Admin"
-3. Create your admin account on first run
-4. Click "Enroll New Device" to enroll a device and download the agent installer
+   - **Windows:** `remote-lockdown-admin-x.y.z.exe` (NSIS) or `remote-lockdown-admin-x.y.z.msi`
+   - **macOS:** `remote-lockdown-admin-x.y.z.dmg`
+   - **Linux:** `remote-lockdown-admin-x.y.z.AppImage`
 
-The desktop app bundles the admin server, dashboard, and agent installer
-generator. No separate server setup needed. Auto-updates via GitHub Releases.
+   Asset names come from `build.artifactName: "${name}-${version}.${ext}"` in
+   `electron/package.json`, so they are lowercase and carry no `Setup` segment — earlier
+   revisions of this file listed `Remote-Lockdown-Admin-Setup-x.y.z.exe`, which does not
+   exist. The release's `SHA256SUMS` / `SHA256SUMS-<platform>` cover the **agent** binaries
+   only; no published checksum covers the admin installer itself.
+2. Run the installer and launch "Remote Lockdown Admin". The Windows installer is
+   `perMachine`, so it needs an admin (UAC) prompt, and it is **unsigned** — SmartScreen
+   shows "Unknown Publisher" until CI signing is switched on (`docs/CODE_SIGNING.md`).
+3. On first run the setup wizard asks for the Worker URL. Enter it **with the `/api`
+   suffix** (`https://<worker-host>/api`): the dashboard uses that value as its API
+   baseURL, and the Worker serves routes under `/api`.
+4. Create your admin account on first run, or log in if the deployment already has one
+5. Click "Enroll New Device" to enroll a device and download the agent installer
+
+The desktop app is a **serverless shell**: it ships the dashboard and needs a deployed
+Cloudflare Worker to talk to (see `docs/SERVERLESS-DEPLOY.md`). It does not bundle the
+Express admin server or a database. Auto-updates via GitHub Releases.
 
 See [electron/README.md](electron/README.md) for build + sign instructions.
 

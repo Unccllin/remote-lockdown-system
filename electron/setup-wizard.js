@@ -6,7 +6,8 @@
  * checking for `serverless: true`.
  *
  * Exports `showSetupWizard` which returns a Promise resolving to
- * `{ workerUrl }` when the user confirms.
+ * `{ workerUrl }` when the user confirms, and `normalizeWorkerUrl`, the single
+ * place the `/api` suffix rule is applied (see its comment).
  */
 
 const { BrowserWindow, ipcMain } = require('electron');
@@ -69,10 +70,33 @@ function showSetupWizard() {
 }
 
 /**
+ * Normalize a Worker URL to the form the dashboard needs.
+ *
+ * The dashboard's axios client uses the stored value as a *baseURL* while requesting
+ * bare paths (`/devices`, `/admins`, …), and the Worker serves those under `/api`.
+ * Measured against the live deployment: `/devices` → 404, `/api/devices` → 401 (auth),
+ * so a value without the suffix validates green and then fails every call.
+ *
+ * Trailing slashes are stripped *before* the suffix is added: `endsWith('/api')` is false
+ * for `https://host/api/`, and the naive append produced `https://host/api/api` — the same
+ * silent-404 with a green "Connected" from the wizard.
+ *
+ * @param {string} url — what the operator typed
+ * @returns {string} the URL to persist, ending in `/api`
+ */
+function normalizeWorkerUrl(url) {
+  const trimmed = (url || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return trimmed;
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
+/**
  * Validate a Worker URL by fetching /health and checking for serverless: true.
  *
  * @param {string} url — the Worker URL (may or may not end with /api)
- * @returns {Promise<{ ok: boolean, error?: string }>}
+ * @returns {Promise<{ ok: boolean, error?: string, workerUrl?: string }>}
+ *   On success `workerUrl` is the normalized value to persist, so callers never
+ *   have to re-derive the `/api` rule.
  */
 async function validateWorkerUrl(url) {
   if (!url || !url.trim()) {
@@ -109,7 +133,7 @@ async function validateWorkerUrl(url) {
 
       const data = await res.json();
       if (data.serverless === true) {
-        return { ok: true };
+        return { ok: true, workerUrl: normalizeWorkerUrl(url) };
       }
       return { ok: false, error: 'This URL does not appear to be a serverless Worker (no serverless: true in /health response)' };
     } catch {
@@ -120,4 +144,4 @@ async function validateWorkerUrl(url) {
   return { ok: false, error: 'Could not reach the Worker URL. Check the URL and your internet connection.' };
 }
 
-module.exports = { showSetupWizard, validateWorkerUrl };
+module.exports = { showSetupWizard, validateWorkerUrl, normalizeWorkerUrl };

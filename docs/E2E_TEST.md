@@ -20,12 +20,13 @@ as stolen, verifying lockdown, recovering, and verifying unlock.
 
 **Option A: Desktop App (Electron)**
 1. Download the installer from GitHub Releases
-   - Windows: `Remote-Lockdown-Admin-Setup-x.y.z.exe`
-   - macOS: `Remote-Lockdown-Admin-x.y.z.dmg`
-   - Linux: `Remote-Lockdown-Admin-x.y.z.AppImage`
+   - Windows: `remote-lockdown-admin-x.y.z.exe` (or `-x.y.z.msi`)
+   - macOS: `remote-lockdown-admin-x.y.z.dmg`
+   - Linux: `remote-lockdown-admin-x.y.z.AppImage`
 2. Run the installer
 3. Launch "Remote Lockdown Admin"
-4. Create your admin account (first run)
+4. Enter the Worker URL with its `/api` suffix when the setup wizard asks, then create
+   your admin account (first run) or log in if the deployment already has an admin
 
 **Option B: Cloud Deployment**
 1. Deploy using `docker-compose.prod.yml`:
