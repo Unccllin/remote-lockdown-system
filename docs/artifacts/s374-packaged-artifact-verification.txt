@@ -1,0 +1,132 @@
+# S374 — does the *shipped* artifact actually run against the live Worker?
+
+The session's fog list said three things were unverified: (1) the packaged 1.0.5 build running
+against the live Worker, (2) whether its bundled `dashboard/dist` matches `dashboard/` HEAD, and
+(3) auto-update against unsigned builds. This closes (1) and (2) for the **Linux** artifact and
+answers (3) only as far as its initialisation. The Windows `.exe` itself was still not launched —
+that needs the company machine.
+
+Host: this WSL/Arch dev box (nspr 4.40, nss 3.131 installed, so Electron runs natively).
+Artifact: `remote-lockdown-admin-1.0.5.AppImage` from the GitHub release, 128,270,160 bytes.
+
+## 1. What the artifact actually contains
+
+```
+$ ./remote-lockdown-admin-1.0.5.AppImage --appimage-extract      # no FUSE needed
+$ ls squashfs-root/resources
+app.asar  app-update.yml  dashboard        <- extraResources, i.e. the bundled dashboard
+$ ls squashfs-root/resources/dashboard/dist
+assets  index.html
+$ ls /tmp/rl155/asar            # app.asar extracted with @electron/asar
+config.js  main.js  node_modules  package.json  preload.js
+server-starter.js  setup-preload.js  setup-wizard.js  setup.html  updater.js
+```
+
+So the serverless-shell shape is real in the shipped artifact: only a static server + the dashboard
++ the setup wizard. No `server/src`, no database, no agent binaries inside `app.asar`.
+
+## 2. The shipped wizard is the PRE-FIX one (important for the setup guide)
+
+```
+$ grep -o 'id="worker-url" value="[^"]*"' asar/setup.html
+id="worker-url" value="https://lockdown-serverless.mainacollins196.workers.dev"
+
+$ grep -c "ensure it ends with /api" asar/setup.html
+1
+
+$ grep -c normalizeWorkerUrl asar/setup-wizard.js
+0
+```
+
+Release v1.0.5 (2026-11-26) predates commit 0fb042a, so the machine the guide is for gets:
+
+* a pre-filled URL **without** `/api`, and
+* the inline normalizer that turns a pasted `https://host/api/` into `https://host/api/api`.
+
+`confirm()` still appends `/api` to a bare host, so a plain `…workers.dev` is fine; the trailing-slash
+paste is the one that breaks. The guide must say "paste it with no trailing slash" until a release
+carries 0fb042a.
+
+## 3. Bundled dashboard vs `dashboard/` HEAD — they differ, and that is expected
+
+```
+$ sha256sum (first 16 chars)
+embedded    resources/dashboard/dist/assets/index-BjGqdzAg.js   842a5ac202e9c668
+HEAD build  dashboard/dist/assets/index-DprKVD6f.js             8dcbd65025ec620f
+embedded    resources/dashboard/dist/assets/index-BlXJ3EzS.css  f7dfbf892e422ac2
+HEAD build  dashboard/dist/assets/index-BlXJ3EzS.css            f7dfbf892e422ac2
+```
+
+Same CSS, different JS bundle filename+hash, and `git log v1.0.5..HEAD -- dashboard/src` shows
+three commits (`2127ed9` security review, `88a0634` re-arm panel, `91d5c19` scan sweep). So the
+packaged dashboard is the dashboard **as of the tag**, not HEAD — which is what a release should be.
+The fog item was asking a question with a boring answer; what mattered is that the JS is present,
+loads, and calls the Worker (below).
+
+## 4. The packaged app boots, injects the base URL, and reaches the Worker
+
+Launched with a pre-seeded `config.json` (skipping the wizard) and remote debugging:
+
+```
+$ XDG_CONFIG_HOME=/tmp/rl155/cfg ./squashfs-root/AppRun --no-sandbox --remote-debugging-port=9222
+[config] Loaded from: /tmp/rl155/cfg/remote-lockdown-admin/config.json
+[main] API base URL: https://lockdown-serverless.mainacollins196.workers.dev/api
+[server-starter] Static server running on http://localhost:36947 (API calls go to Worker)
+[main] Static server started on port 36947
+08:20:19.002 › [updater] Initializing auto-updater...
+08:20:29.009 › APPIMAGE env is not defined, current application is not an AppImage
+```
+
+(The updater line is an artefact of running the *extracted* AppRun rather than the AppImage — the
+`APPIMAGE` env var is set by the runtime we bypassed with `--appimage-extract`.)
+
+Renderer state over CDP (`Runtime.evaluate` against `http://localhost:36947/login`):
+
+```
+page url         : http://localhost:36947/login
+document title   : Device Lockdown Admin
+window.electronApp: {"version":"1.0.5","platform":"linux","isElectron":true,
+                     "apiBaseUrl":"https://lockdown-serverless.mainacollins196.workers.dev/api"}
+login form?      : true
+body text        : "DeviceLock Admin / Remote Device Lockdown System / Username / Password /
+                    Sign in / Authorized personnel only. All actions are logged."
+```
+
+Requests issued **from the packaged renderer**, against the injected base URL:
+
+```
+/health         200 {"status":"ok","timestamp":"2026-11-30T05:20:45.678Z","serverless":true,…}
+/devices        401 {"error":"Admin authentication required"}
+/setup/status   200 {"setupComplete":true,"needsSetup":false,"admins":1}
+```
+
+This is the whole wiring the fog item was about: config → `ELECTRON_API_BASE_URL` → preload →
+`window.electronApp.apiBaseUrl` → axios baseURL → the Worker, with the packaged dashboard actually
+rendering. `/devices` answering 401 rather than 404 also re-proves the `/api` suffix rule from the
+other end: the auth middleware ran, so the route matched.
+
+Screenshot: `docs/artifacts/s374-packaged-1.0.5-login.png` (1280×977, login page).
+
+## 5. CORS: the shell's cross-origin calls are allowed
+
+Same-origin is impossible in this shape (the UI is `http://localhost:<random>`, the API is
+`https://<worker>`), so this had to be measured:
+
+```
+GET  /api/health  with Origin: http://localhost:41234
+  -> access-control-allow-origin: *
+OPTIONS /api/devices with Origin + Access-Control-Request-Method: POST
+  -> access-control-allow-origin: *
+     access-control-allow-methods: GET, POST, DELETE, OPTIONS
+     access-control-allow-headers: Content-Type, Authorization, X-Agent-Key, X-Timestamp,
+                                  X-Nonce, X-Signature, X-Sig-Version
+```
+
+## What is still NOT verified
+
+* **The Windows `.exe` was not launched.** It was downloaded (112,013,631 bytes) but running it
+  needs Windows; the far end of the guide is the first time anyone will.
+* **The authenticated flow** — login, device list, enroll, flag/recover — still needs credentials.
+  The renderer stopped at the login page by design, and `/devices` correctly refused it.
+* **Auto-update against an unsigned Windows build** is untouched: 1.0.5 is the latest version, so
+  there is nothing to update *to*, and `verifyUpdateCodeSignature: false` was not exercised.

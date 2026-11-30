@@ -73,11 +73,17 @@
 
 ### Fog remaining
 
-- **The 1.0.5 build has not been launched against the live Worker.** That needs the Windows company
-  machine; this session verified the code path and the Worker, not the packaged artifact.
-- **Whether the packaged `resources/dashboard/dist` matches `dashboard/` HEAD** is unverified —
-  `release.yml:435`/`718` build the dashboard before packaging, but the artifact was not inspected.
-- **Auto-update against unsigned builds** (`verifyUpdateCodeSignature: false`) is unmeasured.
+- **The Windows `.exe` has not been launched.** The Linux artifact was (see the addendum below: it
+  boots, injects the base URL and reaches the Worker), but the file the company machine runs needs
+  Windows; that run is the first time anyone will execute it.
+- **The authenticated flow is unverified end to end.** The packaged renderer stopped at the login page
+  by design, and `/devices` correctly answered 401 — no credentials were used, so login, the device
+  list, enroll, flag and recover were not exercised against the live Worker.
+- **Auto-update against an unsigned Windows build** (`verifyUpdateCodeSignature: false`) is
+  unmeasured: 1.0.5 is the latest version, so there is nothing to update *to*.
+- **The shipped wizard is the pre-fix one.** v1.0.5 predates 0fb042a, so the released `setup.html`
+  still carries the bare-host prefill and the inline normalizer that turns `…/api/` into
+  `…/api/api`. Nothing ships the fix until a release does.
 
 ### Debt items closed
 - None. No debt item was closed this session; this fixed documentation drift and a wizard edge case,
@@ -115,12 +121,24 @@
   floors 37 / 45 / 29 / 37 (all above)
 - `node --check setup-wizard.js main.js preload.js` → clean
 - `make graph-check` → all invariants pass (see the run recorded after this block)
+- `gh release download v1.0.5 --pattern '*.AppImage' --pattern '*.exe'` → 128,270,160 B and
+  112,013,631 B; `--appimage-extract` → `resources/{app.asar,dashboard/dist,app-update.yml}`
+- shipped `asar/setup.html` → prefill `…workers.dev` (no `/api`), inline "ensure it ends with /api"
+  present, `normalizeWorkerUrl` absent — i.e. 1.0.5 predates 0fb042a
+- packaged app launched (pre-seeded `config.json`, `--remote-debugging-port=9222`) →
+  `[main] API base URL: …/api`, `[server-starter] … http://localhost:36947`, renderer at
+  `http://localhost:36947/login` showing the login page
+- CDP `window.electronApp` → `{"version":"1.0.5","platform":"linux","isElectron":true,
+  "apiBaseUrl":"…/api"}`; renderer fetch `/health` 200 `serverless:true`, `/devices` 401,
+  `/setup/status` 200 `setupComplete:true`
+- `curl -H 'Origin: http://localhost:41234'` → `access-control-allow-origin: *` on GET and preflight
+- embedded vs HEAD dashboard: same CSS hash, different JS bundle hash — tag vs HEAD, as expected
 
 ### Next session opening
-- On the company Windows machine: install `remote-lockdown-admin-1.0.5.exe`, expect the SmartScreen
-  prompt, then enter `https://lockdown-serverless.mainacollins196.workers.dev/api` in the wizard and
-  log in with the existing admin — the walkthrough is now consistent with the code, so there is
-  nothing to re-derive.
+- Cut a release that carries 0fb042a, then run the guide on the company Windows machine: install
+  `remote-lockdown-admin-<new>.exe`, expect the SmartScreen prompt, paste the Worker URL **without a
+  trailing slash**, and log in with the existing admin — everything except the Windows `.exe` launch
+  and the authenticated flow is now measured (see the addendum).
 
 ---
 
