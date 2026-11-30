@@ -559,6 +559,26 @@ async function handleEnroll(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  // A second enrolment for a hostname that is already enrolled must NOT silently mint another
+  // record. Until this check the only de-duplication was `hardware_uuid`, so a re-enrolment of
+  // the same machine created a fresh `generateId()` record: two `active` records for one
+  // hostname with distinct ids, after which every installer URL minted for the first one is a
+  // 404 `Device not found` (S374 — that 404 blocked a branch enrolment).
+  //
+  // Rejecting rather than re-associating is deliberate: re-keying by name would let one branch
+  // enrol a box with another branch's hostname and take that record over. The `hardware_uuid`
+  // path above is the safe form of re-association — the same physical machine enrolling again.
+  const hostnameClash = devices.find((d) => d.hostname === payload.hostname);
+  if (hostnameClash) {
+    return errorResponse(
+      `A device named "${payload.hostname}" is already enrolled (id ${hostnameClash.id}, ` +
+        `status ${hostnameClash.status}). Release that record first (DELETE ` +
+        `/api/devices/${hostnameClash.id}/release with its hostname_confirm), or re-enrol with ` +
+        `the same hardware_uuid to re-associate the existing record.`,
+      409,
+    );
+  }
+
   const device: Device = {
     id: generateId(),
     hostname: payload.hostname,
@@ -731,6 +751,26 @@ async function handleEnrollClaim(request: Request, env: Env): Promise<Response> 
         200,
       );
     }
+  }
+
+  // A second enrolment for a hostname that is already enrolled must NOT silently mint another
+  // record. Until this check the only de-duplication was `hardware_uuid`, so a re-enrolment of
+  // the same machine created a fresh `generateId()` record: two `active` records for one
+  // hostname with distinct ids, after which every installer URL minted for the first one is a
+  // 404 `Device not found` (S374 — that 404 blocked a branch enrolment).
+  //
+  // Rejecting rather than re-associating is deliberate: re-keying by name would let one branch
+  // enrol a box with another branch's hostname and take that record over. The `hardware_uuid`
+  // path above is the safe form of re-association — the same physical machine enrolling again.
+  const hostnameClash = devices.find((d) => d.hostname === payload.hostname);
+  if (hostnameClash) {
+    return errorResponse(
+      `A device named "${payload.hostname}" is already enrolled (id ${hostnameClash.id}, ` +
+        `status ${hostnameClash.status}). Release that record first (DELETE ` +
+        `/api/devices/${hostnameClash.id}/release with its hostname_confirm), or re-enrol with ` +
+        `the same hardware_uuid to re-associate the existing record.`,
+      409,
+    );
   }
 
   const device: Device = {

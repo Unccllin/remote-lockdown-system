@@ -418,6 +418,85 @@ describe('Serverless Worker', () => {
       expect(claimData.api_key).toBeDefined();
     });
 
+    it('rejects a second enrolment of the same hostname with 409, and creates no duplicate', async () => {
+      // S374: the only de-duplication used to be hardware_uuid, so a token claim — which carries
+      // no hardware identity — minted a new record per attempt. Two `active` rows for one
+      // hostname, and every installer URL minted for the first 404s as "Device not found".
+      const mintToken = async () => {
+        const req = makeRequest('POST', '/api/enroll/token', {}, {
+          Authorization: 'Bearer test-admin-token',
+        });
+        const data: any = await parseResponse(await worker.fetch(req, env));
+        return data.token;
+      };
+
+      const first = await worker.fetch(
+        makeRequest('POST', '/api/enroll/claim', {
+          token: await mintToken(),
+          hostname: 'BRANCH-DUP-01',
+        }),
+        env,
+      );
+      expect(first.status).toBe(201);
+
+      const second = await worker.fetch(
+        makeRequest('POST', '/api/enroll/claim', {
+          token: await mintToken(),
+          hostname: 'BRANCH-DUP-01',
+        }),
+        env,
+      );
+      const body: any = await parseResponse(second);
+
+      expect(second.status).toBe(409);
+      expect(body.error).toContain('already enrolled');
+      expect(body.error).toContain('/release'); // names the remedy, not just the refusal
+
+      const list = await worker.fetch(
+        makeRequest('GET', '/api/devices', undefined, { Authorization: 'Bearer test-admin-token' }),
+        env,
+      );
+      const rows: any = await parseResponse(list);
+      const devices = Array.isArray(rows) ? rows : rows.devices;
+      expect(devices.filter((d: any) => d.hostname === 'BRANCH-DUP-01')).toHaveLength(1);
+    });
+
+    it('re-associates rather than 409 when the same hardware UUID claims again', async () => {
+      // The safe form of re-enrolment must keep working: the same physical machine coming back.
+      const mintToken = async () => {
+        const req = makeRequest('POST', '/api/enroll/token', {}, {
+          Authorization: 'Bearer test-admin-token',
+        });
+        const data: any = await parseResponse(await worker.fetch(req, env));
+        return data.token;
+      };
+      const t1 = await mintToken();
+      const r1 = await worker.fetch(
+        makeRequest('POST', '/api/enroll/claim', {
+          token: t1,
+          hostname: 'SAME-MACHINE-OLD',
+          hardware_uuid: 'HW-SAME-MACHINE-0001',
+        }),
+        env,
+      );
+      const d1: any = await parseResponse(r1);
+      expect(r1.status).toBe(201);
+
+      // Same hardware, new hostname (renamed machine) — must update the record, not duplicate it.
+      const t2 = await mintToken();
+      const r2 = await worker.fetch(
+        makeRequest('POST', '/api/enroll/claim', {
+          token: t2,
+          hostname: 'SAME-MACHINE-NEW',
+          hardware_uuid: 'HW-SAME-MACHINE-0001',
+        }),
+        env,
+      );
+      const d2: any = await parseResponse(r2);
+      expect([200, 201]).toContain(r2.status);
+      expect(d2.device.id).toBe(d1.device.id);
+    });
+
     it('rejects claim without a token', async () => {
       const req = makeRequest('POST', '/api/enroll/claim', {
         hostname: 'NO-TOKEN-001',
