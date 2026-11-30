@@ -52,6 +52,19 @@
     background: rgba(34, 197, 94, 0.1);
     border-color: rgba(34, 197, 94, 0.2);
   }
+  /* Derived staleness for devices whose status is still `active` but whose check-ins have
+     stopped. Distinct from .badge-stolen/.badge-locked: those mean "we acted on this device",
+     these mean "this device has stopped talking to us". */
+  .badge-quiet {
+    @apply badge text-amber-400 border;
+    background: rgba(245, 158, 11, 0.1);
+    border-color: rgba(245, 158, 11, 0.25);
+  }
+  .badge-silent {
+    @apply badge text-red-400 border border-dashed;
+    background: rgba(239, 68, 68, 0.1);
+    border-color: rgba(239, 68, 68, 0.3);
+  }
   .badge-stolen {
     @apply badge text-red-400 border;
     background: rgba(239, 68, 68, 0.1);

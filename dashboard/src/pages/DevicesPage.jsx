@@ -8,7 +8,7 @@ import {
 import toast from 'react-hot-toast';
 import api from '../api/client';
 import { useCurrentUser } from '../hooks/useCurrentUser';
-import { safeFromNow } from '../utils/time';
+import { safeFromNow, lastSeenState } from '../utils/time';
 
 const STATUS_BADGE = {
   active: 'badge-active',
@@ -265,6 +265,27 @@ export default function DevicesPage() {
                 const locText = loc
                   ? [loc.city, loc.country].filter(Boolean).join(', ') || `${loc.latitude?.toFixed(2)}, ${loc.longitude?.toFixed(2)}`
                   : '—';
+                // Staleness is derived, not stored: the badge used to say `active` in the same
+                // green for a 40-second-old check-in and a four-day-old one.
+                const seen = lastSeenState(d.last_checkin);
+                const staleBadge =
+                  d.status === 'active' && seen.level === 'silent'
+                    ? 'badge-silent'
+                    : d.status === 'active' && seen.level === 'quiet'
+                      ? 'badge-quiet'
+                      : null;
+                const seenClass =
+                  seen.level === 'silent'
+                    ? 'text-red-400'
+                    : seen.level === 'quiet'
+                      ? 'text-amber-400'
+                      : 'text-slate-400';
+                const seenTitle =
+                  seen.level === 'silent'
+                    ? 'Silent: no check-in for over an hour (a healthy device polls every 5 minutes)'
+                    : seen.level === 'quiet'
+                      ? 'Quiet: check-ins have been missed for more than 10 minutes'
+                      : 'Reporting normally';
                 return (
                   <tr
                     key={d.id}
@@ -274,7 +295,7 @@ export default function DevicesPage() {
                     role="button"
                   >
                     <td className="px-5 py-3">
-                      <span className={STATUS_BADGE[d.status] || 'badge-inactive'}>
+                      <span className={staleBadge || STATUS_BADGE[d.status] || 'badge-inactive'}>
                         {STATUS_ICON[d.status]}
                         {d.status}
                       </span>
@@ -331,7 +352,7 @@ export default function DevicesPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-5 py-3 text-slate-400">
+                    <td className={`px-5 py-3 ${seenClass}`} title={seenTitle}>
                       {d.last_checkin
                         ? safeFromNow(d.last_checkin)
                         : 'Never'}

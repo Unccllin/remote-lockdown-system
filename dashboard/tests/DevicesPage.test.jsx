@@ -199,6 +199,44 @@ describe('DevicesPage — stale version report (D-258)', () => {
     expect(screen.getAllByText('stale')).toHaveLength(1);
   });
 
+  // S374: the row used to say `active` in the same green for a 40-second-old check-in and a
+  // four-day-old one. The badge now follows the check-in age, so a silent device is scannable
+  // without reading the timestamp.
+  it('marks an active device silent when its check-in has stopped', async () => {
+    const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+    api.get.mockResolvedValue({
+      data: [
+        { id: '1', hostname: 'SILENT-01', owner_name: 'A', status: 'active', last_checkin: fourDaysAgo, enrolled_at: '2025-01-01' },
+        { id: '2', hostname: 'FRESH-01', owner_name: 'B', status: 'active', last_checkin: new Date().toISOString(), enrolled_at: '2025-01-02' },
+      ],
+    });
+    renderWithRouter(<DevicesPage />);
+
+    await waitFor(() => expect(screen.getByText('SILENT-01')).toBeInTheDocument());
+
+    const silentRow = screen.getByText('SILENT-01').closest('tr');
+    const freshRow = screen.getByText('FRESH-01').closest('tr');
+    expect(silentRow.querySelector('.badge-silent')).not.toBeNull();
+    expect(freshRow.querySelector('.badge-silent')).toBeNull();
+    expect(freshRow.querySelector('.badge-active')).not.toBeNull();
+  });
+
+  it('marks an active device quiet after two missed polls, not before', async () => {
+    const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const fourMinutesAgo = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+    api.get.mockResolvedValue({
+      data: [
+        { id: '1', hostname: 'QUIET-01', owner_name: 'A', status: 'active', last_checkin: twentyMinutesAgo, enrolled_at: '2025-01-01' },
+        { id: '2', hostname: 'RECENT-01', owner_name: 'B', status: 'active', last_checkin: fourMinutesAgo, enrolled_at: '2025-01-02' },
+      ],
+    });
+    renderWithRouter(<DevicesPage />);
+
+    await waitFor(() => expect(screen.getByText('QUIET-01')).toBeInTheDocument());
+    expect(screen.getByText('QUIET-01').closest('tr').querySelector('.badge-quiet')).not.toBeNull();
+    expect(screen.getByText('RECENT-01').closest('tr').querySelector('.badge-active')).not.toBeNull();
+  });
+
   it('does not badge a device with a current report', async () => {
     api.get.mockResolvedValue({
       data: [
