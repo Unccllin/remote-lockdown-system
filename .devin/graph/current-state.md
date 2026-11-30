@@ -81,9 +81,11 @@
   list, enroll, flag and recover were not exercised against the live Worker.
 - **Auto-update against an unsigned Windows build** (`verifyUpdateCodeSignature: false`) is
   unmeasured: 1.0.5 is the latest version, so there is nothing to update *to*.
-- **The shipped wizard is the pre-fix one.** v1.0.5 predates 0fb042a, so the released `setup.html`
-  still carries the bare-host prefill and the inline normalizer that turns `…/api/` into
-  `…/api/api`. Nothing ships the fix until a release does.
+- **An interactive run of the setup wizard has never happened.** The fix is evidenced by the shipped
+  module and by byte-identical sources (addendum 2), not by a human clicking Connect: driving the GUI
+  over `--remote-debugging-port` changes the behaviour under test (the wizard then self-confirms in
+  0.2 s), so that method is unusable for this path. **Mechanism of that self-confirm is undetermined,
+  and unexplained in this repo's code** — worth its own session.
 
 ### Debt items closed
 - None. No debt item was closed this session; this fixed documentation drift and a wizard edge case,
@@ -135,10 +137,11 @@
 - embedded vs HEAD dashboard: same CSS hash, different JS bundle hash — tag vs HEAD, as expected
 
 ### Next session opening
-- Cut a release that carries 0fb042a, then run the guide on the company Windows machine: install
-  `remote-lockdown-admin-<new>.exe`, expect the SmartScreen prompt, paste the Worker URL **without a
-  trailing slash**, and log in with the existing admin — everything except the Windows `.exe` launch
-  and the authenticated flow is now measured (see the addendum).
+- On the company Windows machine, install `remote-lockdown-admin-1.0.6.exe` (SmartScreen: More info →
+  Run anyway), enter the Worker URL — any of bare host / trailing slash / `/api` now normalizes to the
+  same value — and log in with the existing admin. Then record the one thing no non-Windows host could:
+  does the `.exe` itself launch, and does the authenticated flow (device list, enroll, flag, recover)
+  behave against the live Worker?
 
 ---
 

@@ -1,0 +1,89 @@
+# S374 — v1.0.6: does the release on GitHub actually carry the wizard fix?
+
+Release run: `.github/workflows/release.yml`, id **46359387510**, triggered by tag `v1.0.6`,
+conclusion **success**, published `2026-11-30T05:27:47Z` by `github-actions[bot]`.
+
+```
+✓ Graph + Tests + Lint + Audit + E2E   2m8s      ✓ Release (Windows)   5m18s
+✓ Build (macOS x64)                    6m17s     ✓ Release (Linux)     1m20s
+✓ Build (macOS arm64)                  1m48s     ✓ Publish Checksums   7s
+✓ Agent Binaries ×4                               ✓ Publish (macOS)    13s
+```
+
+Assets now exist under the 1.0.6 names, same shape as 1.0.5:
+`remote-lockdown-admin-1.0.6.exe` (+ `.blockmap`), `.msi`, `.dmg`, `.AppImage`, `latest.yml`,
+`latest-linux.yml`, `latest-mac.yml`, `agent-release.json`, the four `SHA256SUMS*`, and the eight
+agent/watchdog/recovery binaries.
+
+**Still no checksum covers the admin installer.** `SHA256SUMS-windows-x64` for 1.0.6 lists only
+`lockdown-agent-windows-x64.exe`, `lockdown-recovery-windows-x64.exe`,
+`lockdown-watchdog-windows-x64.exe` — identical gap to 1.0.5.
+
+## 1. The shipped 1.0.6 app contains the fix
+
+```
+$ ./remote-lockdown-admin-1.0.6.AppImage --appimage-extract && asar extractAll resources/app.asar
+packaged version : 1.0.6                      (matches the tag)
+
+$ grep -o 'id="worker-url" value="[^"]*"' asar/setup.html
+id="worker-url" value="https://lockdown-serverless.mainacollins196.workers.dev/api"
+
+$ grep -c normalizeWorkerUrl asar/setup-wizard.js          -> 4
+$ grep -c 'ensure it ends with /api' asar/setup.html       -> 0
+$ diff asar/setup.html electron/setup.html                 -> IDENTICAL
+```
+
+## 2. The shipped module behaves, tested from the artifact's own file
+
+`NODE_PATH=<stub> node -e 'require("/tmp/rl160/asar/setup-wizard.js")'` — the `electron` module
+stubbed, everything else the shipped bytes:
+
+```
+exports: [ 'showSetupWizard', 'validateWorkerUrl', 'normalizeWorkerUrl' ]
+
+https://lockdown-serverless.mainacollins196.workers.dev      -> …/api
+https://lockdown-serverless.mainacollins196.workers.dev/     -> …/api
+https://lockdown-serverless.mainacollins196.workers.dev/api  -> …/api
+https://lockdown-serverless.mainacollins196.workers.dev/api/ -> …/api     <- the 1.0.5 bug input
+```
+
+## 3. Anomaly found while trying to drive the wizard over CDP — NOT the fix, and unexplained
+
+The first attempt to drive the shipped wizard with `--remote-debugging-port` wrote the config
+**0.2 s after launch, with no interaction at all**:
+
+```
+[config] First run — setup wizard will ask for Worker URL...
+[main] No Worker URL configured — showing setup wizard...
+[config] Saved to: …/config.json                       <- no user action
+[main] Worker URL saved: https://lockdown-serverless.mainacollins196.workers.dev/api
+```
+
+Reproduced three times, and it is specific to the debugging flag — same artifact, same empty config
+dir, flag omitted, the wizard waits indefinitely:
+
+```
+A (--no-sandbox)                            -> no config after 9 s
+B (--no-sandbox --remote-debugging-port)    -> config written at +0.2 s        (×3)
+```
+
+Mechanism **not determined** from the outside: nothing in `setup.html`, `setup-wizard.js` or
+`main.js` sends `setup:confirm-url` without a click, so the trigger is somewhere in
+Chromium/Electron's remote-debugging mode (a synthetic interaction, most plausibly) and not in this
+repo's code. Two consequences, both worth acting on later rather than now:
+
+* **Method**: a launch-based test of the first-run wizard must not enable the debug port — it
+  changes the behaviour under test. This run's GUI evidence is therefore *not* an interactive test;
+  the fix is evidenced by (1) and (2) above instead.
+* **Product**: any session that starts the app with remote debugging on silently accepts the
+  pre-filled backend. The pre-fill is this deployment's Worker, so the failure mode is "admin app
+  quietly points at the project owner's Worker" — low severity (the operator still needs valid
+  credentials) but exactly the shape `B-068` was about, one layer up.
+
+## Not verified
+
+* The **interactive** wizard path by a human (no synthetic-input tool on this host; see §3).
+* The **Windows `.exe`** — still unlaunched; that is the company machine's job.
+* The **authenticated** flow (no credentials used).
+* **Auto-update**: 1.0.5 installs should now see 1.0.6 via `latest.yml`; whether an unsigned
+  Windows build updates itself (`verifyUpdateCodeSignature: false`) is unmeasured.

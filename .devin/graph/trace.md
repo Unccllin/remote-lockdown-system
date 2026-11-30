@@ -10322,9 +10322,11 @@ cosmetic, not the trap I had described before reading it. The real defect was na
   list, enroll, flag and recover were not exercised against the live Worker.
 - **Auto-update against an unsigned Windows build** (`verifyUpdateCodeSignature: false`) is
   unmeasured: 1.0.5 is the latest version, so there is nothing to update *to*.
-- **The shipped wizard is the pre-fix one.** v1.0.5 predates 0fb042a, so the released `setup.html`
-  still carries the bare-host prefill and the inline normalizer that turns `…/api/` into
-  `…/api/api`. Nothing ships the fix until a release does.
+- **An interactive run of the setup wizard has never happened.** The fix is evidenced by the shipped
+  module and by byte-identical sources (addendum 2), not by a human clicking Connect: driving the GUI
+  over `--remote-debugging-port` changes the behaviour under test (the wizard then self-confirms in
+  0.2 s), so that method is unusable for this path. **Mechanism of that self-confirm is undetermined,
+  and unexplained in this repo's code** — worth its own session.
 
 ### Debt items closed
 - None. No debt item was closed this session; this fixed documentation drift and a wizard edge case,
@@ -10401,10 +10403,36 @@ Still not verified, and not verifiable from here: the Windows `.exe` launch, the
 update to). Full evidence: `docs/artifacts/s374-packaged-artifact-verification.txt` and
 `docs/artifacts/s374-packaged-1.0.5-login.png`.
 
+### Addendum 2 — the release that carries the fix (v1.0.6)
+
+Commit 0fb042a was unreleased, so tag `v1.0.6` was cut on 3b00fde (version bumped in
+`electron/package.json` *and* `package-lock.json`) and pushed. Release workflow 46359387510
+concluded **success** and published at 05:27:47Z with the 1.0.6 asset names.
+
+The artifact was then opened, not assumed: the AppImage's `app.asar` reports version 1.0.6, its
+`setup.html` pre-fills `…/api`, it contains `normalizeWorkerUrl` (4 references) and no trace of the
+old inline normalizer, and the file is byte-identical to `electron/setup.html` at HEAD. Running the
+*shipped* `setup-wizard.js` (electron stubbed) maps all four inputs — bare host, trailing slash,
+`/api`, and `/api/` — to `…/api`, including the input that broke 1.0.5.
+
+**Anomaly, and it changed the method mid-verification**: with `--remote-debugging-port` the first-run
+wizard accepts the pre-filled URL 0.2 s after launch with no interaction (reproduced ×3); the same
+artifact without the flag waits indefinitely. Nothing in this repo's code sends `setup:confirm-url`
+without a click, so the trigger is in Electron/Chromium's debugging mode and not in the fix. So the
+GUI evidence is *not* an interactive test of the fix — §2 of the artifact is — and a launch-based
+wizard test must leave the debug port off. Worth a follow-up on its own terms: a debug-enabled
+session silently adopts the pre-filled backend, which is the `B-068` shape one layer up.
+
+Same gap as 1.0.5: no `SHA256SUMS*` entry covers the admin installer (only the agent binaries).
+Unverified still: the interactive human wizard run, the Windows `.exe`, the authenticated flow, and
+whether an unsigned Windows build self-updates through `latest.yml`. Evidence:
+`docs/artifacts/s374-v106-release-verification.txt`.
+
 ### Next session opening
-- Cut a release that carries 0fb042a, then run the guide on the company Windows machine: install
-  `remote-lockdown-admin-<new>.exe`, expect the SmartScreen prompt, paste the Worker URL **without a
-  trailing slash**, and log in with the existing admin — everything except the Windows `.exe` launch
-  and the authenticated flow is now measured (see the addendum).
+- On the company Windows machine, install `remote-lockdown-admin-1.0.6.exe` (SmartScreen: More info →
+  Run anyway), enter the Worker URL — any of bare host / trailing slash / `/api` now normalizes to the
+  same value — and log in with the existing admin. Then record the one thing no non-Windows host could:
+  does the `.exe` itself launch, and does the authenticated flow (device list, enroll, flag, recover)
+  behave against the live Worker?
 
 ---
