@@ -29,6 +29,12 @@ export interface Device {
   model?: string | null;
   last_checkin: string | null;
   enrolled_at: string;
+  /**
+   * When an install script was last minted for this device. Each mint re-keys it, so this is the
+   * timestamp an operator needs to see before downloading again ("the agent installed from the
+   * 13:27 script will stop checking in if you generate another one").
+   */
+  installer_generated_at?: string | null;
   api_key_hash: string;
   // Optional link to the firmware-side PBL device_id (64 hex chars, C1 §4).
   // Absent for agents that were never matched to a PBL boot record.

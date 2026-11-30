@@ -2002,6 +2002,80 @@ describe('Serverless Worker', () => {
       expect(rel.status).toBe(409);
     });
 
+    // S374: re-keying a device that is already checking in kills its agent (401 on every
+    // check-in, no model, "enrolled but never checks in") — measured on a real device whose
+    // agent.log repeated 401 for 17 minutes. A UI warning was not enough, so the server refuses.
+    it('refuses to re-key a device that is checking in, and says how to override', async () => {
+      await seedAdmin(env, 'sa1', 'password123');
+      const { device } = await enrollDevice(worker, env, 'REKEY-001');
+      await env.LOCKDOWN_KV.put(
+        `device_checkin:${device.id}`,
+        JSON.stringify({ last_checkin: '2026-11-30T10:41:41.000Z' }),
+      );
+
+      const resp = await worker.fetch(
+        makeRequest('GET', `/api/installer/${device.id}`, undefined, {
+          Authorization: 'Bearer test-admin-token',
+        }),
+        env,
+      );
+      const body: any = await parseResponse(resp);
+
+      expect(resp.status).toBe(409);
+      expect(body.error).toContain('is checking in');
+      expect(body.error).toContain('2026-11-30T10:41:41.000Z');
+      expect(body.error).toContain('force=1');
+    });
+
+    it('re-keys such a device when the operator passes force=1', async () => {
+      await seedAdmin(env, 'sa1', 'password123');
+      const { device } = await enrollDevice(worker, env, 'REKEY-002');
+      await env.LOCKDOWN_KV.put(
+        `device_checkin:${device.id}`,
+        JSON.stringify({ last_checkin: '2026-11-30T10:41:41.000Z' }),
+      );
+
+      const resp = await worker.fetch(
+        makeRequest('GET', `/api/installer/${device.id}?force=1`, undefined, {
+          Authorization: 'Bearer test-admin-token',
+        }),
+        env,
+      );
+
+      expect(resp.status).toBe(200);
+      expect(await resp.text()).toContain('REKEY-002');
+    });
+
+    it('allows the first script for a device that has never checked in', async () => {
+      await seedAdmin(env, 'sa1', 'password123');
+      const { device } = await enrollDevice(worker, env, 'REKEY-003');
+
+      const resp = await worker.fetch(
+        makeRequest('GET', `/api/installer/${device.id}`, undefined, {
+          Authorization: 'Bearer test-admin-token',
+        }),
+        env,
+      );
+
+      expect(resp.status).toBe(200);
+    });
+
+    it('records when the script was minted, so the UI can show it', async () => {
+      await seedAdmin(env, 'sa1', 'password123');
+      const { device } = await enrollDevice(worker, env, 'REKEY-004');
+
+      await worker.fetch(
+        makeRequest('GET', `/api/installer/${device.id}`, undefined, {
+          Authorization: 'Bearer test-admin-token',
+        }),
+        env,
+      );
+
+      const stored = JSON.parse(await env.LOCKDOWN_KV.get(`device:${device.id}`) as string);
+      expect(stored.installer_generated_at).toEqual(expect.any(String));
+      expect(Number.isNaN(Date.parse(stored.installer_generated_at))).toBe(false);
+    });
+
     it('installer returns a delegating install.ps1 and re-keys the device', async () => {
       await seedAdmin(env, 'sa1', 'password123');
       const { device } = await enrollDevice(worker, env, 'INST-001');

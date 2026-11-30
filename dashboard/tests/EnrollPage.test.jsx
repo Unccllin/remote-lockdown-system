@@ -215,6 +215,59 @@ describe('EnrollPage', () => {
       expect(screen.queryByText('Download Windows Installer (.exe)')).toBeNull();
       expect(screen.queryByText('Installer downloads unavailable')).toBeNull();
     });
+
+    // S374: a second download re-keys the device and orphans an already-installed agent, which
+    // then 401s forever while the console shows "no model, never checks in". The server refuses
+    // with 409; the UI must turn that into a deliberate decision, not a toast.
+    it('offers a deliberate re-key when the device is already checking in', async () => {
+      useServerlessMode.mockReturnValue({ serverless: true });
+      api.get.mockImplementation((url) => {
+        if (url === '/installer/agent-version') return Promise.resolve({ data: {} });
+        if (url === '/installer/dev-001') {
+          return Promise.reject({
+            response: {
+              status: 409,
+              data: { error: 'TEST-001 is checking in. Use ?force=1 if you are re-installing.' },
+            },
+          });
+        }
+        return Promise.resolve({ data: [] });
+      });
+
+      renderWithRouter(<EnrollPage />);
+      fireEvent.change(screen.getByPlaceholderText('e.g. AGENT-LAPTOP-001'), {
+        target: { value: 'TEST-001' },
+      });
+      fireEvent.change(screen.getByPlaceholderText('e.g. John Doe'), {
+        target: { value: 'Owner' },
+      });
+      fireEvent.click(screen.getByText('Enroll Device'));
+      await waitFor(() => expect(screen.getByText('Download Install Script (.ps1)')).toBeTruthy());
+
+      fireEvent.click(screen.getByText('Download Install Script (.ps1)'));
+
+      await waitFor(() => {
+        expect(screen.getByText(/is checking in/i)).toBeTruthy();
+      });
+      expect(screen.getByText('Re-key anyway and download')).toBeTruthy();
+      expect(screen.getByText('Cancel')).toBeTruthy();
+    });
+
+    it('states the key-rotation consequence before the first download', async () => {
+      useServerlessMode.mockReturnValue({ serverless: true });
+      renderWithRouter(<EnrollPage />);
+      fireEvent.change(screen.getByPlaceholderText('e.g. AGENT-LAPTOP-001'), {
+        target: { value: 'TEST-002' },
+      });
+      fireEvent.change(screen.getByPlaceholderText('e.g. John Doe'), {
+        target: { value: 'Owner' },
+      });
+      fireEvent.click(screen.getByText('Enroll Device'));
+
+      await waitFor(() => expect(screen.getByText('Download Install Script (.ps1)')).toBeTruthy());
+      expect(screen.getByText(/orphans it/i)).toBeTruthy();
+      expect(screen.getByText(/Download once, run it/i)).toBeTruthy();
+    });
   });
 
   describe('Download functionality', () => {

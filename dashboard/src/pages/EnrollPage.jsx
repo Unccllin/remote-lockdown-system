@@ -18,6 +18,8 @@ export default function EnrollPage() {
   const [enrolled, setEnrolled] = useState(null); // { device, apiKey }
   const [copied, setCopied] = useState(false);
   const [downloadingInstaller, setDownloadingInstaller] = useState(false);
+  // Set when the server refuses to re-key a device that is already checking in.
+  const [rekeyPrompt, setRekeyPrompt] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,12 +210,13 @@ echo "Done!"
   // Serverless: the Worker can't run zip/makensis, so instead of a .exe/.zip
   // it serves a self-contained install.ps1 (S4-serverless P4). We fetch it
   // and save it as a .ps1 the admin runs elevated on the target.
-  async function downloadServerlessInstaller() {
+  async function downloadServerlessInstaller(force = false) {
     setDownloadingInstaller(true);
     try {
-      const response = await api.get(`/installer/${enrolled.device.id}`, {
-        responseType: 'text',
-      });
+      const response = await api.get(
+        `/installer/${enrolled.device.id}${force ? '?force=1' : ''}`,
+        { responseType: 'text' },
+      );
       const blob = new Blob([response.data], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -221,10 +224,19 @@ echo "Done!"
       a.download = `install-${enrolled.device.hostname.toLowerCase().replace(/[^a-z0-9]/g, '-')}.ps1`;
       a.click();
       URL.revokeObjectURL(url);
+      setRekeyPrompt(false);
       toast.success('Install script downloaded — run it elevated on the target device');
     } catch (err) {
-      const msg = err.response?.data?.error || err.message || 'Installer download failed';
-      toast.error(msg);
+      // 409 = the server refused to re-key a device that is checking in. That is the single most
+      // expensive mistake in this flow (the installed agent starts failing with 401 and the device
+      // looks like it never enrolled), so it becomes a decision the operator has to make, not a
+      // toast they can miss.
+      if (err.response?.status === 409) {
+        setRekeyPrompt(err.response?.data?.error || 'This device is checking in.');
+      } else {
+        const msg = err.response?.data?.error || err.message || 'Installer download failed';
+        toast.error(msg);
+      }
     } finally {
       setDownloadingInstaller(false);
     }
@@ -402,7 +414,7 @@ echo "Done!"
               as an auto-start service. No wizard, but one command does it all.
             </p>
             <button
-              onClick={downloadServerlessInstaller}
+              onClick={() => downloadServerlessInstaller()}
               disabled={downloadingInstaller || !installerReady}
               title={!installerReady ? unavailableReason || 'Installer binary unavailable' : undefined}
               className="w-full flex items-center gap-3 px-4 py-4 rounded-lg bg-emerald-900/30 hover:bg-emerald-900/50 border border-emerald-700/50 text-sm text-slate-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -415,9 +427,33 @@ echo "Done!"
                 </div>
               </div>
             </button>
-            <p className="text-xs text-amber-500/60 mt-3">
-              Note: Generating the script rotates this device&apos;s API key — the old key stops working.
+            <p className="text-xs text-amber-500/80 mt-3">
+              Each download issues a <strong>new</strong> API key for this device. If an agent is
+              already installed, a second script orphans it: the running agent starts failing with
+              401 and the device shows no model and no check-in. Download once, run it, then leave it.
             </p>
+            {rekeyPrompt && (
+              <div className="mt-3 rounded-lg border border-red-700/40 bg-red-950/20 p-3">
+                <p className="text-xs text-red-300">{rekeyPrompt}</p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadServerlessInstaller(true)}
+                    disabled={downloadingInstaller}
+                    className="btn-primary text-xs"
+                  >
+                    Re-key anyway and download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRekeyPrompt(null)}
+                    className="btn-ghost text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <>

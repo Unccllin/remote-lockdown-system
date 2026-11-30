@@ -1664,9 +1664,35 @@ async function handleInstaller(request: Request, env: Env, deviceId: string): Pr
   const device = await getDeviceRecord(env, deviceId);
   if (!device) return errorResponse('Device not found', 404);
 
+  // A device that is already checking in must not be silently re-keyed. Every download mints a
+  // new api_key, so downloading for an installed agent replaces the key that agent is using: it
+  // then answers 401 on every check-in, forever, and the console shows "enrolled but never checks
+  // in / no model" while the machine looks perfectly healthy (agent.log repeating 401). That cost
+  // an operator several re-enrolments in S374 before the log was read.
+  //
+  // `?force=1` is the deliberate override: the operator is re-installing on purpose (lost script,
+  // re-provisioning) and accepts that the old key dies. A warning in the UI is not enough — this
+  // is the failure the UI would be warning about.
+  const force = requestUrl(request).searchParams.get('force') === '1';
+  // The record's own `last_checkin` is a null written at enrolment: the authoritative timestamp
+  // lives in the `device_checkin:<id>` metadata (KV-RACE-001), which is what the list endpoint
+  // merges for display. Reading the record alone would make this guard never fire — a guard that
+  // cannot trigger is worse than none, because it reads as protection.
+  const checkinMeta = await getCheckinMetadata(env, deviceId);
+  const lastSeen = checkinMeta?.last_checkin ?? device.last_checkin;
+  if (lastSeen && !force) {
+    return errorResponse(
+      `"${device.hostname}" is checking in (last seen ${lastSeen}). Downloading this ` +
+        'script issues a NEW api key and the installed agent would start failing with 401 until ' +
+        'you run the new script. Use ?force=1 if you are deliberately re-installing.',
+      409,
+    );
+  }
+
   // Fresh api_key for this install (re-keys the device; old key is replaced).
   const apiKey = generateApiKey();
   device.api_key_hash = await sha256(apiKey);
+  device.installer_generated_at = new Date().toISOString();
   await putDevice(env, device);
   await addAuditEntry(env, deviceId, 'installer_generated', `by=${auth.username} host=${device.hostname}`);
 
