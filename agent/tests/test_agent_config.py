@@ -61,6 +61,66 @@ class TestConfig:
 # ---------------------------------------------------------------------------
 
 
+class TestConfigEncoding:
+    """A config the agent cannot read must not become a silent non-check-in.
+
+    Measured S374: a UTF-8 BOM (which `Set-Content -Encoding UTF8` in Windows PowerShell 5.1
+    always writes) made the frozen agent exit at startup with a JSONDecodeError on stderr — and a
+    console-less service has no stderr, so the device was simply never seen again.
+    """
+
+    def test_reads_a_utf8_bom_config(self, tmp_path):
+        cfg = {
+            "server_url": "https://example.workers.dev",
+            "device_hostname": "HOST-BOM",
+            "api_key": "k" * 32,
+            "poll_interval": 300,
+            "sign_requests": True,
+        }
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8-sig")  # writes the BOM
+        assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+        loaded = agent.load_config(config_path=str(path))
+        assert loaded["hostname"] == "HOST-BOM"
+        assert loaded["poll_interval"] == 300
+
+    def test_still_reads_a_plain_utf8_config(self, tmp_path):
+        cfg = {
+            "server_url": "https://example.workers.dev",
+            "device_hostname": "HOST-PLAIN",
+            "api_key": "k" * 32,
+        }
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+        assert agent.load_config(config_path=str(path))["hostname"] == "HOST-PLAIN"
+
+    def test_decodes_non_ascii_values(self, tmp_path):
+        # The platform-default encoding on Windows is not UTF-8; a hostname with an accent must
+        # survive, not raise or mojibake.
+        cfg = {
+            "server_url": "https://example.workers.dev",
+            "device_hostname": "BÜRO-PC-1",
+            "api_key": "k" * 32,
+        }
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+
+        assert agent.load_config(config_path=str(path))["hostname"] == "BÜRO-PC-1"
+
+    def test_an_unreadable_config_raises_a_named_error(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text("{not json", encoding="utf-8")
+
+        with pytest.raises(ValueError) as excinfo:
+            agent.load_config(config_path=str(path))
+        # The message must name the file: it is the only clue a service leaves behind.
+        assert "unreadable agent config" in str(excinfo.value)
+        assert str(path) in str(excinfo.value)
+
+
 class TestHardwareIdentity:
     def test_get_mac_address_format(self):
         mac = agent.get_mac_address()

@@ -372,9 +372,15 @@ def _load_json_config(config_path):
     JSON keys are mapped to the internal config dict key names.
     """
     try:
+        # utf-8-sig, not the platform default: a config written by a Windows shell script is
+        # often UTF-8 *with a BOM* (`Set-Content -Encoding UTF8` in Windows PowerShell 5.1 always
+        # is), and json.load refuses a BOM with "Expecting value: line 1 column 1". Measured
+        # S374: a BOM'd config made the frozen agent exit at startup with a traceback on a stderr
+        # stream that a console-less service does not have — i.e. installed, never checked in, and
+        # nothing to read afterwards. utf-8-sig accepts both forms and still decodes UTF-8.
         # False positive: inside try/except (OSError, ValueError) above.
         # nosemgrep
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (OSError, ValueError) as exc:
         # Deliberately not "return {}": falling back to built-in defaults would
@@ -4603,7 +4609,18 @@ def main() -> None:
     if args.startup:
         log.info("=== STARTUP-TRIGGERED RUN === Agent launched at system startup/logon.")
 
-    cfg = load_config(config_path=args.config)
+    try:
+        cfg = load_config(config_path=args.config)
+    except ValueError as exc:
+        # Log before dying. As a service this process has no console, so an unhandled ValueError
+        # left NOTHING behind: install.log said the installer succeeded, agent.log did not exist,
+        # and the device simply never checked in. One line here turns that into a diagnosis.
+        log.error("CONFIG ERROR: %s", exc)
+        log.error(
+            "Fix: correct %s (it must be a UTF-8 JSON object).",
+            args.config or "the agent config",
+        )
+        raise
 
     # In dry-run mode, skip the agent_key requirement and server validation.
     # The agent can run startup_check() without a live server.
