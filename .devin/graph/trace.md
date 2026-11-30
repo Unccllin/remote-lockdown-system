@@ -10255,3 +10255,112 @@ attempt while `consolidate` holds the lock.
   starts at "build, stage, boot, read the AK Name line" rather than at investigation. If no rig will
   exist, take the durable option instead — make PBL append its log to the ESP, using the
   `PblPersistDxe` file-writing pattern, so the evidence is captured by the stick itself.
+
+---
+
+## Session 374 — 2026-11-30
+
+### RULE-ZERO — understanding logged before code changes
+
+**Read**: `README.md` (Quick Start → Option A), `electron/README.md`, `electron/main.js`,
+`electron/setup-wizard.js`, `electron/setup.html`, `electron/setup-preload.js`, `electron/config.js`,
+`electron/package.json` (`build.win` / `build.nsis` / `artifactName`), `electron/preload.js`,
+`dashboard/src/api/client.js`, `dashboard/src/api/*.js`, `serverless/worker.ts` (route table),
+`.github/workflows/release.yml` (electron jobs + signing env), `docs/E2E_TEST.md`, and the v1.0.5
+release asset list via `gh release view` / `gh release download --pattern SHA256SUMS`.
+
+**Finding**: the desktop app is a **serverless shell** (`main.js` starts only a static file server and
+injects `ELECTRON_API_BASE_URL`), so the one piece of state that matters is `config.worker_url`. It is
+used as the dashboard's axios *baseURL* while the dashboard requests bare paths (`/devices`,
+`/admins`), and the Worker serves those under `/api` — measured: `/health` 404, `/api/health` 200
+(`serverless:true`), `/devices` 404, `/api/devices` 401. So a stored value without `/api` is a silent
+404 on every call. Two defects turned up on the way, and one of my own claims did not survive reading
+the code: `setup.html`'s `confirm()` **already** appended `/api`, so the pre-filled bare-host URL was
+cosmetic, not the trap I had described before reading it. The real defect was narrower: that inline
+`endsWith('/api')` append turned a pasted `https://host/api/` into `https://host/api/api`.
+
+### IMPLEMENT
+
+- `electron/setup-wizard.js`: new exported `normalizeWorkerUrl()` — strips trailing slashes *before*
+  appending `/api`, so `…/api/` collapses instead of duplicating; `validateWorkerUrl()` now returns
+  `{ ok, workerUrl }` so callers stop re-deriving the rule.
+- `electron/setup.html`: pre-fill gained the `/api` suffix; `confirm()` persists the URL the successful
+  test returned instead of re-normalizing inline (the removed block was untested by construction — it
+  lived in `<script>`).
+- `electron/tests/validateWorkerUrl.test.js`: 7 new tests (6 for `normalizeWorkerUrl`, 1 asserting
+  `validateWorkerUrl` returns the normalized value), including the `/api/` double-append regression.
+- `README.md`, `docs/E2E_TEST.md`: installer asset names corrected to what the release actually
+  publishes (`remote-lockdown-admin-x.y.z.exe` / `.msi` / `.dmg` / `.AppImage`, from
+  `artifactName: "${name}-${version}.${ext}"`); the stale "bundles the admin server, dashboard and
+  agent installer generator / no separate server setup needed" sentence replaced with the serverless
+  truth; added that no published checksum covers the admin installer, that the Windows installer is
+  `perMachine` (UAC) and unsigned, and that the wizard wants the `/api` suffix.
+
+### Fog cleared this session
+
+- **Asset names, settled against the release itself.** `gh release view v1.0.5` lists
+  `remote-lockdown-admin-1.0.5.exe`, `.msi`, `.dmg`, `.AppImage`, `latest.yml`, and the four
+  `SHA256SUMS*` files. `README.md:27-29` and `docs/E2E_TEST.md:23-25` had claimed
+  `Remote-Lockdown-Admin-Setup-x.y.z.exe` — a file that has never existed.
+- **The installer is unsigned, and that is a build-config fact, not a guess.**
+  `release.yml:452-454` still has `AZURE_TRUSTED_SIGNING_*` commented out and
+  `build.win.verifyUpdateCodeSignature` is `false`, so SmartScreen shows "Unknown Publisher" and
+  auto-update does not check the publisher.
+- **No checksum covers the admin installer.** `gh release download --pattern SHA256SUMS` and
+  `SHA256SUMS-windows-x64` both contain only the agent/watchdog/recovery binaries.
+- **The `/api` rule has exactly one home now.** `grep -rn "endsWith('/api')"` over source (excluding
+  built bundles) returns `electron/setup-wizard.js` only; the dashboard's own `slice(0,-4)` in
+  `enroll.jsx` is a different concern (display), not storage.
+
+### Fog remaining
+
+- **The 1.0.5 build has not been launched against the live Worker.** That needs the Windows company
+  machine; this session verified the code path and the Worker, not the packaged artifact.
+- **Whether the packaged `resources/dashboard/dist` matches `dashboard/` HEAD** is unverified —
+  `release.yml:435`/`718` build the dashboard before packaging, but the artifact was not inspected.
+- **Auto-update against unsigned builds** (`verifyUpdateCodeSignature: false`) is unmeasured.
+
+### Debt items closed
+- None. No debt item was closed this session; this fixed documentation drift and a wizard edge case,
+  neither of which any ledger entry tracks.
+
+### Debt items still open
+- D-120
+- D-129
+- D-130
+- D-134
+- D-225
+
+### Blockers
+- None for this work. The closed loop on the packaged app needs the Windows machine (that is the task
+  the session was opened for), not a decision.
+
+### Session artifacts
+- docs/artifacts/s374-electron-url-normalization.txt
+
+### Failure attribution
+- **Layer 4 (verification feedback), and it is mine**: before reading `setup.html`'s `confirm()`, I
+  told the user the pre-filled Worker URL was "a trap" that produced a non-working app. The handler
+  already appends `/api`, so that claim was false — the defect was only the `/api/` double-append.
+  The cost was one correction in the same session; the cause was reasoning about a code path from its
+  symptom instead of from its source. **Harness change**: when a claim is about what a UI handler
+  *does*, read the handler body before asserting it, the same rule the repo already applies to the
+  debt ledger ("verify the actual codebase state").
+
+### VERIFY
+- `curl` matrix against the live Worker → `/health` 404 · `/api/health` 200 `serverless:true` ·
+  `/devices` 404 · `/api/devices` 401 · `/api/setup/status` 200 `{"setupComplete":true,"admins":1}`
+- old-vs-new normalization over 4 inputs → old: `…/api/` → `…/api/api`; new: all four → `…/api`
+- `cd electron && npm test` → 4 suites, **42 tests passed** (was 35)
+- `cd electron && npm run test:coverage` → 40.57 stmts / 52.38 branch / 32.55 funcs / 40.19 lines vs
+  floors 37 / 45 / 29 / 37 (all above)
+- `node --check setup-wizard.js main.js preload.js` → clean
+- `make graph-check` → all invariants pass (see the run recorded after this block)
+
+### Next session opening
+- On the company Windows machine: install `remote-lockdown-admin-1.0.5.exe`, expect the SmartScreen
+  prompt, then enter `https://lockdown-serverless.mainacollins196.workers.dev/api` in the wizard and
+  log in with the existing admin — the walkthrough is now consistent with the code, so there is
+  nothing to re-derive.
+
+---

@@ -53,30 +53,35 @@
 | E-AUTO-UPDATE | agent-auto-update | agent/hw_test_artifact_frankenstein_win.json#E-AUTO-UPDATE-01 |
 
 ---
-## Latest session: 372 — 2026-11-26
+## Latest session: 374 — 2026-11-30
 
-### Fog cleared
-- **The D-134 ledger entry no longer misdescribes the default.** Both defects the entry's own matrix
-  records (missing `OWNERREAD` → `0x149`; and the hierarchy-authorized read) are fixed in the tree, and
-  provisioning agrees with consumption.
-- **The target is identified and its identity recorded**, so the next attempt starts from a machine
-  profile rather than from investigation.
-- **The cost of the capture is measured**: no `build`/`nasm`/`iasl` here, no serial rig, and `PblApp`
-  writes no log to disk — so there is no file-based shortcut to substitute for the serial line.
+### Fog cleared this session
+
+- **Asset names, settled against the release itself.** `gh release view v1.0.5` lists
+  `remote-lockdown-admin-1.0.5.exe`, `.msi`, `.dmg`, `.AppImage`, `latest.yml`, and the four
+  `SHA256SUMS*` files. `README.md:27-29` and `docs/E2E_TEST.md:23-25` had claimed
+  `Remote-Lockdown-Admin-Setup-x.y.z.exe` — a file that has never existed.
+- **The installer is unsigned, and that is a build-config fact, not a guess.**
+  `release.yml:452-454` still has `AZURE_TRUSTED_SIGNING_*` commented out and
+  `build.win.verifyUpdateCodeSignature` is `false`, so SmartScreen shows "Unknown Publisher" and
+  auto-update does not check the publisher.
+- **No checksum covers the admin installer.** `gh release download --pattern SHA256SUMS` and
+  `SHA256SUMS-windows-x64` both contain only the agent/watchdog/recovery binaries.
+- **The `/api` rule has exactly one home now.** `grep -rn "endsWith('/api')"` over source (excluding
+  built bundles) returns `electron/setup-wizard.js` only; the dashboard's own `slice(0,-4)` in
+  `enroll.jsx` is a different concern (display), not storage.
 
 ### Fog remaining
-- **D-134 stays OPEN, and the blocker is equipment**: no USB drive at the moment, which is what the
-  boot window needs (stage `HARDWARE-TEST-PLAN.md` files on FAT32, boot, run PBL, `TPM2_Clear`, boot
-  again). Closing it on the QEMU arms would contradict its own criterion — "QEMU cannot answer the
-  firmware half".
-- **A serial rig is still absent.** If one never appears, the durable fix is to have PBL append its log
-  to the ESP/USB (the `PblPersistDxe` file-writing pattern already exists), which would make every future
-  hardware run capturable from the stick afterwards.
-- Unchanged: D-120/D-129/D-130 need hardware or the owner's signing certificate; D-225's trigger is
-  unmeasured; `GOOGLE_API_KEY` remains the placeholder.
+
+- **The 1.0.5 build has not been launched against the live Worker.** That needs the Windows company
+  machine; this session verified the code path and the Worker, not the packaged artifact.
+- **Whether the packaged `resources/dashboard/dist` matches `dashboard/` HEAD** is unverified —
+  `release.yml:435`/`718` build the dashboard before packaging, but the artifact was not inspected.
+- **Auto-update against unsigned builds** (`verifyUpdateCodeSignature: false`) is unmeasured.
 
 ### Debt items closed
-- None. No debt item was closed this session, and D-134 was deliberately left OPEN.
+- None. No debt item was closed this session; this fixed documentation drift and a wizard edge case,
+  neither of which any ledger entry tracks.
 
 ### Debt items still open
 - D-120
@@ -86,45 +91,36 @@
 - D-225
 
 ### Blockers
-- **D-134**: no USB drive available for the boot stage, and no serial capture rig. Both are equipment,
-  not engineering.
-- **D-120/D-129/D-130**: hardware windows and the owner's signing certificate.
+- None for this work. The closed loop on the packaged app needs the Windows machine (that is the task
+  the session was opened for), not a decision.
 
 ### Session artifacts
-- docs/artifacts/s372-d134-mole-environment.txt
+- docs/artifacts/s374-electron-url-normalization.txt
 
 ### Failure attribution
-- **Layer 5 (state management), and it is the session's lesson**: the debt ledger — the artefact this
-  repository treats as state — described the *opposite* of the tree for a P0-relevant default, and it had
-  done so for weeks across sessions that read it. AGENTS.md warns about exactly this ("the debt ledger can
-  be stale"), and it was right. **Harness change**: when a ledger entry's claim is cheap to check in code
-  (a PCD default, an attribute constant), check it before reasoning from it — and when correcting one,
-  correct only the stale sentence, because the rest of this entry was accurate and my first draft would
-  have flattened a six-arm investigation into a one-line summary.
-- **Layer 4 (verification feedback)**: two string-anchor edits failed before a line-based edit worked. The
-  failures were cheap and visible; the fix was to locate the line and rewrite it rather than to widen the
-  anchor. Third session running where pattern-based file editing was the weak link.
+- **Layer 4 (verification feedback), and it is mine**: before reading `setup.html`'s `confirm()`, I
+  told the user the pre-filled Worker URL was "a trap" that produced a non-working app. The handler
+  already appends `/api`, so that claim was false — the defect was only the `/api/` double-append.
+  The cost was one correction in the same session; the cause was reasoning about a code path from its
+  symptom instead of from its source. **Harness change**: when a claim is about what a UI handler
+  *does*, read the handler body before asserting it, the same rule the repo already applies to the
+  debt ledger ("verify the actual codebase state").
 
 ### VERIFY
-- `ssh … 'powershell -File mole-tpm-probe.ps1'` -> `TPM Present=True Ready=True Owned=True
-  Enabled=True Activated=True`; `Mfr=IFX Ver=7.85.4555.0`; `Model=HP | HP EliteBook 830 G6`;
-  `BIOS=R70 Ver. 01.36.00`
-- `ssh … 'powershell -File mole-identity.ps1'` -> serial `5CG0398GCN`, UUID
-  `BE10009B-5867-337C-5024-E390E760DA74`, Windows 11 Pro `10.0.26300`, TPMSpec `2.0, 0, 1.38`
-- `ssh … 'powershell -File mole-esp-check.ps1'` -> EFI partition present, `SecureBoot=False`,
-  no `EFI\PBL`
-- tree checks: `PblPkg.dec:76` = `|FALSE|`; `TpmClient.c:1194-1195` index-handle handles;
-  `1356`/`1420` = `0x02060004`; `ci-harness-docker.sh:142` and `provision-qemu-tpm.sh:115,152` =
-  `-C o -a 0x02060004`
-- `command -v build nasm iasl` -> all missing (so no PBL build from this host as-is)
-- `make graph-check` -> all invariants pass (70 items, 65 CLOSED, 5 OPEN)
+- `curl` matrix against the live Worker → `/health` 404 · `/api/health` 200 `serverless:true` ·
+  `/devices` 404 · `/api/devices` 401 · `/api/setup/status` 200 `{"setupComplete":true,"admins":1}`
+- old-vs-new normalization over 4 inputs → old: `…/api/` → `…/api/api`; new: all four → `…/api`
+- `cd electron && npm test` → 4 suites, **42 tests passed** (was 35)
+- `cd electron && npm run test:coverage` → 40.57 stmts / 52.38 branch / 32.55 funcs / 40.19 lines vs
+  floors 37 / 45 / 29 / 37 (all above)
+- `node --check setup-wizard.js main.js preload.js` → clean
+- `make graph-check` → all invariants pass (see the run recorded after this block)
 
 ### Next session opening
-- Bring a USB stick (or a serial adapter, or both): the D-134 run is fully specified in
-  `docs/artifacts/s372-d134-mole-environment.txt` and the machine profile is recorded, so the next attempt
-  starts at "build, stage, boot, read the AK Name line" rather than at investigation. If no rig will
-  exist, take the durable option instead — make PBL append its log to the ESP, using the
-  `PblPersistDxe` file-writing pattern, so the evidence is captured by the stick itself.
+- On the company Windows machine: install `remote-lockdown-admin-1.0.5.exe`, expect the SmartScreen
+  prompt, then enter `https://lockdown-serverless.mainacollins196.workers.dev/api` in the wizard and
+  log in with the existing admin — the walkthrough is now consistent with the code, so there is
+  nothing to re-derive.
 
 ---
 
