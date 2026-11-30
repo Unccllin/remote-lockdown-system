@@ -385,8 +385,12 @@ echo "Done!"
 
         {/* One-click installer (primary — for non-IT users).
             Serverless: the Worker has no NSIS/zip toolchain, so instead of a
-            .exe it serves a self-contained install.ps1 (S4-serverless P4). */}
-        {serverless ? (
+            .exe it serves a self-contained install.ps1 (S4-serverless P4).
+            `!== false` rather than a truthy test: an UNKNOWN backend (null — the probe has not
+            answered yet, or every attempt failed) must render the .ps1 card, because that route
+            exists on both backends while /installer/:id/nsis exists only on Express. Rendering
+            the Express card on a guess is what produced a 404 "Not found" in S374. */}
+        {serverless !== false ? (
           <div className="card mb-6 border-emerald-700/30 bg-emerald-950/10">
             <h3 className="text-sm font-medium text-slate-300 mb-2 flex items-center gap-2">
               <Package size={14} className="text-emerald-400" />

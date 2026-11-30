@@ -47,16 +47,44 @@ describe('useServerlessMode', () => {
     expect(result.current.serverless).toBe(false);
   });
 
-  it('returns serverless=false when health check fails (server down)', async () => {
+  it('reports serverless=null (not false) when the health check fails, and retries', async () => {
+    // S374: caching `false` here turned one failed probe into a whole session of Express-only
+    // UI, whose installer buttons (/installer/:id/nsis, ZIP) the Worker answers 404 to.
+    vi.useFakeTimers();
     getHealth.mockRejectedValue(new Error('Network error'));
 
     const { result } = renderHook(() => useServerlessMode());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
-    });
+    // First probe fails; the hook schedules a retry rather than concluding "Express".
+    await vi.waitFor(() => expect(getHealth).toHaveBeenCalledTimes(1));
+    expect(result.current.serverless).toBeNull();
 
-    expect(result.current.serverless).toBe(false);
+    // Let the retries run out; the answer stays unknown, never "Express".
+    await vi.advanceTimersByTimeAsync(10000);
+    await vi.waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.serverless).toBeNull();
+    expect(getHealth.mock.calls.length).toBeGreaterThan(1);
+
+    vi.useRealTimers();
+  });
+
+  it('does not cache a failure — a later mount probes again and can resolve to serverless', async () => {
+    vi.useFakeTimers();
+    getHealth.mockRejectedValue(new Error('Network error'));
+
+    const first = renderHook(() => useServerlessMode());
+    await vi.advanceTimersByTimeAsync(10000); // let every retry fail
+    await vi.waitFor(() => expect(first.result.current.loading).toBe(false));
+    expect(first.result.current.serverless).toBeNull();
+    first.unmount();
+
+    // The failure must not have poisoned the module-scope cache: a new mount re-probes.
+    getHealth.mockReset();
+    getHealth.mockResolvedValue({ data: { serverless: true } });
+    vi.useRealTimers();
+
+    const { result } = renderHook(() => useServerlessMode());
+    await vi.waitFor(() => expect(result.current.serverless).toBe(true));
   });
 
   it('caches the result — second hook instance does not re-fetch', async () => {
