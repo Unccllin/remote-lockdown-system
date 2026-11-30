@@ -1,0 +1,94 @@
+# S375 — one device, three faults, and a 401 that names none of them
+
+Machine: `DESKTOP-N6OPI8B` (HP 348 G4, Windows). Deployment:
+`lockdown-serverless.mainacollins196.workers.dev`, Worker `c8131ebf`.
+Symptom throughout: *enrolled, but no model, no agent version, never checks in.*
+
+Nothing here was found by reading code alone. Each fault was separated by a measurement.
+
+## Fault 1 — the API key was stale (fixed by the re-key guard)
+
+`handleInstaller` mints a **new** api_key on every `GET /api/installer/:id` and bakes it into the
+script. A second download — or one taken before a re-enrolment — orphans the installed agent.
+
+Evidence, from a 3.5-minute `wrangler tail` capture (raw JSON to a file; **not** piped through grep,
+which block-buffers and produced a 0-byte file the first time):
+
+```
+check-in responses: 401 × 8    (DESKTOP-N6OPI8B — agent alive, key rejected)
+                    200 × 2    (DESKTOP-VKRMBR2 — agent alive, key accepted)
+```
+
+Fixed in `e476eba`: the server returns **409** for a device with a check-in on record, and the
+console offers an explicit *"Re-key anyway and download"*. Verified live after deploying
+`c8131ebf`, while the protected device kept checking in 38 s later.
+
+## Fault 2 — the token was pasted with angle brackets (a documentation defect)
+
+```
+$env:LOCKDOWN_ENROLL_TOKEN = '<XXyuZh9ZSl/…+FcI64=>'
+                             ^                                  ^
+```
+
+The template that taught this was mine: `'<paste the token>'`. The real token is 44 characters,
+ends with one `=`; the brackets made it a 46-character string that matched nothing.
+
+Proof it was the brackets and not expiry — read straight out of KV:
+
+```
+enroll_token:XXyuZh9ZSl/…+FcI64=    present, unused, created 11:39:42Z, VALID 696s left
+```
+
+A rejected claim does not consume the token, so the same token worked when pasted correctly.
+
+## Fault 3 — the clock was 14 h 42 m fast (this is the one that mattered)
+
+`verifyAgentAuth` (`serverless/agent-routes.ts:35-83`) rejects a request when the signed
+`X-Timestamp` is outside `signatureWindowSeconds()` — default **300 s**
+(`HMAC_TIMESTAMP_WINDOW_SECONDS` unset).
+
+```
+machine UtcNow : 2026-12-01T02:52:23Z
+real UTC       : 2026-11-30T12:10:10Z
+skew           : +14.70 h (52,932 s)   → 176× the window
+```
+
+Why enrolment survived it: the token claim carries **no signature and no timestamp** — it is a
+bearer token. So the record was created (11:45:13) while every subsequent signed check-in failed.
+
+Time zone was also wrong (`Dateline Standard Time`, UTC−12:00) but that was not the cause:
+`Set-TimeZone` changed nothing because `UtcNow` is zone-independent. The fix:
+
+```powershell
+Set-Date -Adjust ([TimeSpan]::FromSeconds(-52932))     # shift by the measured skew
+Restart-Service LockdownAgent
+```
+
+Result, from the deployment:
+
+```
+DESKTOP-N6OPI8B   active   last check-in 5s ago   agent 1.0.5   model HP 348 G4
+DESKTOP-VKRMBR2   active   last check-in 14s ago  agent 1.0.5   model HP EliteBook 830 G6
+```
+
+## The defect underneath all three
+
+`verifyAgentAuth` returns `null` — surfaced as `401` — for **six** different reasons:
+
+1. missing `X-Agent-Key`/`X-Timestamp`/`X-Nonce`/`X-Signature`
+2. nonce not 32 hex characters
+3. no device matches the key hash *(fault 1)*
+4. signature mismatch
+5. **timestamp outside the window** *(fault 3)*
+6. nonce replay
+
+One code, six causes, no detail. Separating them took three rounds and manual comparison of a
+machine's clock against a known-good one. The proposed fix is a typed reason and a `skew_seconds`
+value so the agent can log *"clock skew: server sees −52932 s — check the system time"*.
+
+## Not fixed
+
+`w32tm /resync` on that machine still reports *"no time data was available"* — the NTP peer was
+configured successfully but nothing answers (UDP 123 blocked, or a flat CMOS battery on a 2017
+laptop). The clock is correct as of this run and will drift again after a cold boot, reproducing
+fault 3 exactly.

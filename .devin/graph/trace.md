@@ -10490,3 +10490,181 @@ whether an unsigned Windows build self-updates through `latest.yml`. Evidence:
   behave against the live Worker?
 
 ---
+
+---
+
+## Session 375 — 2026-11-30
+
+### RULE-ZERO — understanding logged before code changes
+
+**Read**: `electron/main.js`, `config.js`, `setup-wizard.js`, `setup.html` (S374, earlier this
+session); then for this stretch: `serverless/worker.ts` (`handleInstaller`, `handleEnrollClaim`,
+`handleDownloadBinary`, `readBinary`, `handleAgentUpdate`, `activePollSeconds`, `handleSetupStatus`),
+`serverless/agent-routes.ts` (`verifyAgentAuth`, `signatureWindowSeconds`), `serverless/kv-store.ts`
+(`Device`, `getDeviceRecord`, `listDevices`, `getCheckinMetadata`, `activePollSeconds`),
+`serverless/admin-auth.ts` (`ADMIN_TOKEN` break-glass, PBKDF2), `serverless/installer-scripts.ts`
+(generated install.ps1), `agent/agent.py` (`_load_json_config`, `load_config`, `check_deadman`,
+`verify_update_signature`, `DEADMAN_TIMEOUT_HOURS`), `.github/workflows/release.yml`
+(checksums, agent-release metadata), `scripts/build-windows-artifacts.ps1`, `docs/SERVERLESS-DEPLOY.md`,
+`docs/COMPANY-SETUP-COST.md`, plus live probes of the deployed Worker, KV, R2, D1 and the release
+assets for v1.0.6–v1.0.9.
+
+**Finding**: three separate defects were presenting as one symptom ("enrolled, no model, never
+checks in"), and the API could not tell them apart — `verifyAgentAuth` returns a bare `null`/401 for
+six distinct causes. Separating them needed a live request capture, a KV read, and a clock
+comparison. The lesson is not "read more code": it is that a single opaque status code across six
+conditions is a diagnosability defect in its own right.
+
+### IMPLEMENT
+
+- `electron/`: `normalizeWorkerUrl` (one home for the `/api` rule), prefill fix, 7 tests (S374).
+- `dashboard/`: no longer caches a failed `/health` probe as "Express" (`2fc86cb`); staleness badge
+  from the check-in age (`24f9aa8`, `lastSeenState` + 8 tests); the re-key 409 becomes a decision
+  with an explicit override (`e476eba`).
+- `serverless/`: three illegal module-level exports removed so the bundle can start (`4129202`);
+  duplicate hostnames rejected with 409 (`85021bc`); `handleInstaller` refuses to re-key a device
+  that is checking in unless `?force=1`, reading the *effective* check-in from `device_checkin:<id>`
+  (`e476eba`); `Device.installer_generated_at` recorded.
+- `agent/`: config read with `utf-8-sig` and a config failure logged before exit (`0ac0fc7`, 4 tests).
+- CI: `publish-checksums` now waits for the app jobs and hashes the installers, failing loudly if
+  none match (`789b328`); agent-release metadata advertises `AGENT_VERSION`, not the tag (`57c8308`),
+  with a follow-up fixing a `%s`-in-shell-assignment bug I introduced while wrapping it (`fc60bb3`).
+- `scripts/`: `publish-serverless-binaries.mjs` (+8 tests) publishes the four binaries as a set and
+  refuses a mixed vintage; `render-brief-pdf.mjs` renders the business brief reproducibly.
+- Docs: `docs/ADMIN-APP-BRIEF.md` (management-facing, plus PDF via script); the dead-man switch
+  corrected in three places — it requires `status == "stolen"`, not silence (`e3179ed`).
+
+### Fog cleared this session
+
+- **The deployed Worker could not start at all** until `4129202`: `export const
+  BACKUP_HOUR_UTC = 3` and `MUTATION_QUEUE_WAIT_MS` are illegal in a module worker. `make
+  verify-worker` caught it (`Incorrect type for map entry`); `tsc --noEmit` never would, which is
+  why `main` had been undeployable for 29 commits.
+- **D1 existed with 0 tables.** `wrangler d1 list` showed the database created 2026-11-26 and
+  `num_tables: 0`; `d1/schema.sql --remote` was applied before the first deploy (7 tables now).
+- **The KV binary chain was mixed-vintage** — installer from that morning beside agent, CLI
+  installer and service from 2026-11-26 — and `binary:installer` held a **2026-05-04 NSIS**
+  build that cannot accept `--server-url/--token/--silent`, which is why the token flow exited 2.
+  All four blobs refreshed to one build and hash-verified through `/api/download/*`.
+- **`wrangler kv key` defaults to the LOCAL Miniflare store** unless `--remote` is passed; the first
+  "successful" reset wrote to a developer's local KV, and the local store held two admins
+  (`uncletom`, `dev`) while production held one — which also explained `admins: 1` versus a KV read
+  showing two.
+- **A UTF-8 BOM kills the agent silently.** `Set-Content -Encoding UTF8` in Windows PowerShell 5.1
+  always writes one; `json.load` refuses it; a console-less service leaves no trace. Measured by
+  running the frozen agent against a BOM'd config.
+- **Task Scheduler will not start a task on battery** (`DisallowStartIfOnBatteries`). Three of my
+  "failed launches" were tasks sitting `Queued` on a laptop at 79%; `-AllowStartIfOnBatteries` fixed
+  it. This is very likely why fleet devices go quiet.
+- **The token enrolment flow works end to end** — proven on `DESKTOP-AMSSL3T` (enrolled, model
+  `HP ZBook Firefly 14 inch G8`, released afterwards) and then on `DESKTOP-N6OPI8B`.
+- **The three faults behind one symptom**: stale key (8×401 vs 2×200 in one capture), a token pasted
+  as `<…>` (token present and unused in KV, so the brackets were the problem), and a clock
+  **14 h 42 m (52,932 s) fast** against a **300 s** signing window — enrolment succeeded because a
+  token claim carries no timestamp.
+- **v1.0.9 is the first release whose SHA256SUMS covers the installers** (4 admin entries; 0 in
+  1.0.8) and whose `agent-release.json` advertises `AGENT_VERSION` (`1.0.5`) instead of the release
+  version — the latter would have made `update_available` permanently true.
+- **Unsigned auto-update works on Windows**: 1.0.7 downloaded, ran `--updated --force-run`, and came
+  back up; measured in the updater log.
+
+### Fog remaining
+
+- **`UPDATE_SIGNING_KEY` is not set**, so every release publishes an *unsigned* `agent-release.json`
+  and `verify_update_signature` returns False for an empty signature — a pinned agent must refuse it.
+  No device can be updated until that secret exists.
+- **The clock on `DESKTOP-N6OPI8B` will drift again.** `w32tm /resync` reports "no time data was
+  available" — the peer is configured but nothing answers (UDP 123 blocked or a flat CMOS battery on
+  a 2017 laptop). The same fault will reappear after a cold boot, with the same symptom.
+- **401 is still one code for six causes.** The typed reason + `skew_seconds` change is designed but
+  not built.
+- **The uninstaller exited 1** at "Verifying the uninstall token" while still removing persistence;
+  the token's 5-minute window is the suspicion. Retirement at branch scale needs this to work.
+- **`agent_release` in KV is still the 2026-11-26 record** (signed) while `/api/download/agent`
+  serves the 2026-11-30 binary — deliberate, but it means an updating device would fail the sha
+  comparison. Publishing requires the signature.
+- **No geolocation key**: claim responses still return `ROT-TEST-…`, so no new enrolment can produce
+  a location.
+- **Smart App Control** remains the top per-machine risk for branch rollout (measured: it blocks the
+  unsigned app outright, and the agent is unsigned too).
+- **No serverless password reset**: `scripts/set-admin-password.js` is SQLite-only; the KV-rewrite
+  tool exists but a lost last super-admin still needs the owner.
+
+### Debt items closed
+- None. No debt item was closed this session; every item above is untracked by a ledger entry.
+
+### Debt items still open
+- D-120
+- D-129
+- D-130
+- D-134
+- D-225
+
+### Blockers
+- **`UPDATE_SIGNING_KEY`** (owner secret) blocks agent updates entirely.
+- **NTP unreachable on DESKTOP-N6OPI8B** blocks a durable fix for the clock fault; either UDP 123
+  needs opening or the CMOS battery needs replacing.
+- Unchanged: D-120/D-129/D-130 need hardware or the owner's signing certificate; D-134 needs a USB
+  drive and a serial rig; D-225's trigger is unmeasured.
+
+### Session artifacts
+- docs/artifacts/s375-agent-401-diagnosis.txt
+- docs/artifacts/s374-windows-install-desktop-amssl3t.txt
+- docs/artifacts/s374-serverless-admin-password-reset.txt
+- docs/artifacts/s374-packaged-artifact-verification.txt
+
+### Failure attribution
+
+- **Layer 4 (verification feedback), four times, all mine.** (a) `git push … | tail` and
+  `ssh … | tail` reported *tail's* exit code, so a build that died in two seconds came back as
+  "completed, exit 0" — the same `;`-vs-`&&` lesson AGENTS.md already records, in a new shape.
+  (b) I swapped `resources\dashboard\dist` under a **running** app, then reported the new bundle as
+  live while the window was still rendering an 11:13 process. (c) `wrangler tail | grep` produced a
+  0-byte file because grep block-buffers when piped; a 7-minute capture was wasted. (d) A loop used
+  `${pair%%:*}` on `binary:agent:/path`, which strips at the *first* colon and published under the key
+  `binary`. **Harness change**: verify by *reading back the state the actor sees* (the served HTML,
+  the process start time, the KV key list), never by the exit code of a pipeline.
+- **Layer 1 (task specification), once, and it cost a round trip.** The PowerShell example I wrote
+  used `'<paste the token>'`, and the operator pasted the brackets with the token, so the claim was
+  rejected. **Harness change**: never use angle-bracket placeholders in copy-paste commands —
+  `PASTE_TOKEN_HERE` cannot be misread as syntax.
+- **Layer 3 (execution environment), twice.** The Windows box builds binaries with Python 3.11 while
+  CI uses a newer interpreter (sizes differ; not a defect, but not byte-identical either), and Task
+  Scheduler's default "no start on batteries" silently queued three launches on a laptop at 79%
+  charge.
+- **Layer 2 (context provision)**: nothing recorded that `wrangler kv key` writes locally without
+  `--remote`, so the first admin-password "reset" went to a Miniflare store and looked like success.
+  It is now written into `docs/SERVERLESS-DEPLOY.md` and enforced by the publish tool's `--remote`.
+
+### VERIFY
+- `make verify-worker` → FAILED first (`Incorrect type for map entry 'BACKUP_HOUR_UTC'`); after
+  `4129202` → PASSED end to end. `cd serverless && npx tsc --noEmit -p .` → clean.
+- `wrangler deploy` → `a89df719-…` (release), then `c8131ebf-…` (re-key guard), bindings
+  `LOCKDOWN_KV · DB · BINARIES · BACKUPS`, cron `0 * * * *`.
+- `wrangler d1 execute lockdown --file=d1/schema.sql --remote` → `num_tables: 7`
+  (`devices, admins, audit, commands, enrollment_claims, locations, nonces`).
+- `GET /api/health` 200 `serverless:true` · `/api/setup/status` 200 · login as `uncletom` 200 ·
+  `GET /api/devices` 200.
+- `GET /api/installer/<live device>` → **409** with hostname and `?force=1` remedy; the same device
+  checked in 38 s later (key untouched).
+- `POST /api/enroll/claim {hostname:"FRANKENSTEIN"}` → **409** (duplicate-hostname guard).
+- `/api/download/{agent,agent-installer,service,installer}` → 200 with sizes 14,413,887 /
+  13,340,836 / 8,225,029 / 17,291,344 and `x-content-sha256` equal to the local digests.
+- Releases: v1.0.6, v1.0.7, v1.0.8, v1.0.9 all `success`; 1.0.9 `SHA256SUMS` has **4** admin entries;
+  1.0.9 `agent-release.json` `latest_version: 1.0.5`, signature ABSENT.
+- `DESKTOP-AMSSL3T`: 1.0.9.0 installed silently (MSI sha `61da5931…` == published), serving
+  `index-yIr3soan.js` containing `orphans it`, `Re-key anyway and download`, `is checking in`.
+  Token enrolment proven there (model `HP ZBook Firefly 14 inch G8`), then released and uninstalled.
+- `DESKTOP-N6OPI8B`: enrolled 11:45:13, 401s in `agent.log`, clock skew **52,932 s**; after
+  `Set-Date -Adjust -52932` → `last check-in 5s ago`, agent `1.0.5`, model `HP 348 G4`.
+- Test suites: serverless **591**, dashboard **291**, electron **42**, agent **1009**, script suites
+  (`test_publish_serverless_binaries` 8, `test_serverless_admin_password` 10) — all passing;
+  `make lint-workflows` exit 0.
+- `make graph-check` → all invariants pass.
+
+### Next session opening
+- Set `UPDATE_SIGNING_KEY` as a repo secret so releases publish signed `agent-release.json`, then
+  publish the KV `agent_release` + `binary:agent` pair with the sha asserted equal — that is the only
+  path by which any enrolled agent can ever be updated.
+
+---
