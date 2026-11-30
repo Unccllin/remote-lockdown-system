@@ -1,0 +1,133 @@
+# S374 — installing the admin app on a real Windows machine (remote, over SSH)
+
+Host: `DESKTOP-AMSSL3T` · Windows 11 Pro 10.0.26300 · 64-bit · user `hermes` ·
+LAN `192.168.1.218` (Wi-Fi, network profile **Public**, SSID "Rooftop Office 2").
+Driven from the WSL dev host (192.168.1.43) over OpenSSH, commands base64-encoded with
+`powershell -NoProfile -EncodedCommand` so shell/paste quoting cannot corrupt them.
+
+## What was wrong before I had access
+
+Two separate problems, neither of them the one it looked like:
+
+1. **Wrong download.** `%USERPROFILE%\Downloads` held `remote-lockdown-system-1.0.6.zip` and
+   `remote-lockdown-system-1.0.5.zip` (8.9 MB / 8.5 MB) plus an extracted folder
+   `remote-lockdown-system-1.0.6\`. That is the *repository source archive* ("Download ZIP" on the
+   repo page), not a release installer — it contains no installable app, so there was nothing to run.
+   The installers live only under Releases: `remote-lockdown-admin-<ver>.{exe,msi}`.
+2. **Smart App Control blocks the result anyway** (below).
+
+## Path/transport setup (one-time, on the Windows box)
+
+`Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`; `Set-Service sshd -StartupType
+Automatic`; `Start-Service sshd`. The capability creates the inbound rule itself:
+
+```
+Get-NetFirewallRule -Name *OpenSSH*
+Name                  Enabled Profile Action
+----                  ------- ------- ------
+OpenSSH-Server-In-TCP    True Private  Allow
+```
+
+**That rule was the reason the box went dark**: the Wi-Fi network is categorised **Public**, so a
+Private-only rule does not apply, and inbound 22 was dropped while the host still answered ARP —
+`ip neigh` showed `192.168.1.218 lladdr 00:a5:54:50:90:5b REACHABLE`, which is what ruled out
+AP client isolation. Fixed with:
+
+```
+Set-NetFirewallRule -Name *OpenSSH* -Profile Any -Enabled True -Action Allow
+```
+
+(`-RemoteAddress 192.168.1.0/24` is the tighter form; worth applying once the session is done.)
+
+Key auth for an **Administrators** account uses the machine-wide file, not `~\.ssh`:
+
+```
+$k='ssh-ed25519 AAAA…'
+$f="$env:ProgramData\ssh\administrators_authorized_keys"
+[IO.File]::AppendAllText($f,$k+"`n",[Text.Encoding]::ASCII)
+icacls $f /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
+```
+
+Client side: `ssh hermes@192.168.1.218` — **not** `DOMAIN\user@host`, which this OpenSSH 10.6
+client rejects with "remote username contains invalid characters".
+
+## Download + signature
+
+```
+downloaded : rladmin-1.0.6.msi  112.9 MB
+sha256     : 3976F557C506CABBFAFD165C7DC4DD158C1B54B2D02FCD785D9E08A51C714CA3
+signature  : NotSigned   (expected — the release is unsigned by design)
+motw       : (empty — Unblock-File cleared it)
+```
+
+## Install
+
+SSH sessions here run at **High Mandatory Level** (`whoami /groups` → `Mandatory Label\High Mandatory
+Level`), so no UAC filtering and no scheduled-task dance is needed:
+
+```
+$p = Start-Process msiexec.exe -ArgumentList '/i',"`"$msi`"",'/qn','/norestart','/L*v',"`"$log`"" -Wait -PassThru
+exitcode : 0
+installed: True
+DisplayName     : Remote Lockdown Admin
+DisplayVersion  : 1.0.6.0
+```
+
+`C:\Program Files\Remote Lockdown Admin\` contains `Remote Lockdown Admin.exe` (235,419,136 B),
+`resources\` (with `dashboard\dist\index.html` present), locales and the usual Electron payload.
+`MSI (s) … Installation completed successfully` in the Application log.
+
+*An earlier attempt failed for a self-inflicted reason worth recording*: a SYSTEM scheduled task whose
+`Status` was still `Queued` when my poll loop deleted it — the task never ran, so neither did the
+install. Deleting a task is not a way to wait for it.
+
+## Launch: blocked by Smart App Control
+
+`Start-Process` from the SSH session produced nothing. The cause was measured twice:
+
+* SSH runs in **session 0** (`(Get-Process -Id $PID).SessionId` → `0`) while the desktop is
+  **session 5** — a GUI started there has no desktop, so Electron exits. Launching properly needs an
+  interactive principal:
+  `New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$env:USERNAME" -LogonType Interactive -RunLevel Highest`
+* Even then, zero processes and an empty stdout capture, because the binary never loads:
+
+```
+Microsoft-Windows-CodeIntegrity/Operational
+2026-11-30 09:34:30  Id 3118  "Smart App Control Block Deteails"
+2026-11-30 09:35:45  Id 3118  "Smart App Control Block Deteails"
+2026-11-30 09:35:45  Id 3077  Code Integrity determined that a process
+  (\Device\HarddiskVolume3\Windows\System32\WindowsPowerShell\v1.0\powershell.exe)
+  attempted to load \Device\HarddiskVolume3\Program Files\Remote Lockdown Admin\Remote Lockdown
+  Admin.exe that did not meet the Enterprise signing level requirements or violated code integrity
+  policy (Policy ID:{0283ac0f-fff1-49ae-ada1-8a933130cad6}).
+2026-11-30 09:35:41  Id 3033  (same, without the policy id)
+```
+
+`(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy').VerifiedAndReputablePolicyState`
+= **1** (SAC enforcing), and `{0283AC0F-FFF1-49AE-ADA1-8A933130CAD6}.cip` is present in
+`C:\Windows\System32\CodeIntegrity\CiPolicies\Active`.
+
+This is a **hard block with no "Run anyway"**: it is not SmartScreen, so the guide's
+"More info → Run anyway" step does not apply on a SAC machine, and it will block every future
+update too. Nothing in the app or the installer can change that.
+
+## Verified on real Windows (this run)
+
+| Claim | Result |
+|---|---|
+| Release MSI installs silently per-machine (`msiexec /qn`) | yes, exit 0 |
+| Registry version reports 1.0.6 | `DisplayVersion 1.0.6.0` |
+| Dashboard is bundled in the installed app | `resources\dashboard\dist\index.html` present |
+| App launches and shows the setup wizard | **no — blocked by Smart App Control** |
+| Wizard waits for a human (no self-confirm) | **not observable**: the process never starts |
+
+## Decisions this leaves open
+
+1. **Smart App Control**: off (Settings → Privacy & security → Windows Security → App & browser
+   control → Smart App Control → Off) — one-way, cannot be re-enabled without resetting Windows; or
+   **sign the build** (docs/CODE_SIGNING.md, Azure Trusted Signing) so it can be trusted as-is.
+   This is an owner decision on a company machine, not something an agent should flip.
+2. Firewall tidy-up: scope the OpenSSH rule to `-RemoteAddress 192.168.1.0/24`, delete
+   `ICMPv4-Diag` (created by a wrapped paste; protocol ICMPv4, profile Any) or recreate it with
+   `-IcmpType 8`, and decide whether the Wi-Fi profile should stay `Public`.
+3. Revoke the temporary key in `C:\ProgramData\ssh\administrators_authorized_keys`.

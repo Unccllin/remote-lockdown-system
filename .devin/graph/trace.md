@@ -158,6 +158,37 @@ established S310/urllib pattern), `scripts/rsh.py` (env-only credentials).
   `binary:agent`, `binary:service`, `binary:agent-installer`; each verified by comparing
   the served `x-content-sha256` with the artifact's own digest.
 
+### Addendum 3 — the Windows machine, installed over SSH (Smart App Control says no)
+
+A real Windows 11 box (`DESKTOP-AMSSL3T`, user `hermes`) was reached over OpenSSH from the dev host and
+the release MSI installed there: `msiexec /i … /qn` → **exit 0**, `DisplayVersion 1.0.6.0`,
+`Remote Lockdown Admin.exe` (235,419,136 B) plus `resources\dashboard\dist\index.html` in
+`C:\Program Files\Remote Lockdown Admin\`.
+
+Two findings, both of which change the setup guide:
+
+1. **The original "won't run" was the wrong download.** `Downloads` held
+   `remote-lockdown-system-1.0.{5,6}.zip` — the repository source archive, which contains no
+   installable app. The installers exist only under Releases.
+2. **The app cannot launch on that machine: Smart App Control blocks it at process load.** Event log
+   `Microsoft-Windows-CodeIntegrity/Operational` Id 3118 "Smart App Control Block Deteails" and Id 3077
+   ("did not meet the Enterprise signing level requirements", Policy ID `{0283ac0f-…}`), with
+   `VerifiedAndReputablePolicyState = 1`. This is a hard block with **no "Run anyway"** — the guide's
+   SmartScreen step is wrong on a SAC machine, and every future update is blocked the same way.
+   Turning SAC off is one-way (needs a Windows reset to re-enable), so it is an owner decision; the
+   durable fix is signing the build (`docs/CODE_SIGNING.md`).
+
+Method notes worth keeping: the box was unreachable while `ping` failed yet ARP showed it REACHABLE —
+an inbound firewall rule scoped to `Private` while the Wi-Fi profile was `Public`, not AP isolation.
+SSH runs in **session 0** while the desktop is session 5, so a GUI must be started with an interactive
+scheduled-task principal to appear at all. And a SYSTEM task whose `Status` was still `Queued` was
+deleted by my own poll loop before it ran — "delete the task" is not "wait for the task".
+
+Verified on real Windows this session: silent per-machine MSI install, registry version, bundled
+dashboard. **Not verified**: the app running, the wizard, and the authenticated flow — SAC prevents
+all three until it is off or the build is signed. Evidence:
+`docs/artifacts/s374-windows-install-desktop-amssl3t.txt`.
+
 ### Next session opening
 
 Verify the Windows half of `store_lock()` on a real Windows host: run two concurrent `brain.py`

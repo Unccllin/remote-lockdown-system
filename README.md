@@ -36,6 +36,13 @@ the database is down — the React app handles API failures via error toasts.
 2. Run the installer and launch "Remote Lockdown Admin". The Windows installer is
    `perMachine`, so it needs an admin (UAC) prompt, and it is **unsigned** — SmartScreen
    shows "Unknown Publisher" until CI signing is switched on (`docs/CODE_SIGNING.md`).
+
+   **Smart App Control is a hard block, not a warning.** On a Windows 11 machine with Smart App
+   Control enforcing (`VerifiedAndReputablePolicyState = 1`), the installer's files land fine but
+   the app cannot start at all — code integrity kills the process with event Id 3077/3118 in
+   `Microsoft-Windows-CodeIntegrity/Operational`, and there is **no "Run anyway"**. Only two
+   answers: turn Smart App Control off (one-way — re-enabling needs a Windows reset) or sign the
+   build. Measured on a real machine in `docs/artifacts/s374-windows-install-desktop-amssl3t.txt`.
 3. On first run the setup wizard asks for the Worker URL. Enter it **with the `/api`
    suffix** (`https://<worker-host>/api`): the dashboard uses that value as its API
    baseURL, and the Worker serves routes under `/api`.
