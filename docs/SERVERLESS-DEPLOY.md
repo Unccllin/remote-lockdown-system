@@ -169,7 +169,31 @@ becomes authoritative instead of eventually consistent. The rest of the migratio
 | The deploy is broken | `npx wrangler rollback` (previous version), then `make verify-worker` locally |
 | Data is wrong after a deploy | Restore from the last good backup — see `docs/SERVERLESS-BACKUP.md`. Restore is a merge: it does not remove records added after the backup |
 | A secret is compromised | Rotate it, redeploy, and re-enrol only if it was `AGENT_KEY_PEPPER` or the update key |
+| **The last super-admin password is lost** | There is no recovery and no API reset (`PATCH /api/admins/:id` takes `role` only; `scripts/set-admin-password.js` is **SQLite-only** and cannot help a Worker). Two doors: log in as any *unregistered* username with `ADMIN_TOKEN` as the password (break-glass), or rewrite the hash in the `admins` KV value with `scripts/serverless-admin-password.mjs` — see below |
 | Everything is wrong | `npx wrangler delete` — the KV namespace and both buckets are separate and survive it |
+
+### Resetting a Worker admin password
+
+`scripts/serverless-admin-password.mjs` replaces one record's `salt` + `password_hash` +
+`pbkdf2_iterations` and leaves `id`/`username`/`role`/`created_at` untouched (a shutdown of
+`authorisation` is not a password concern). It reads the password from stdin, never argv.
+
+```bash
+NS=84b24c0c1b9e4896b6c6fa41548ac636          # from wrangler.toml
+npx wrangler kv key get --namespace-id $NS admins --remote > admins.json      # the only copy — keep it
+read -rs -p 'New password: ' PW; echo
+printf '%s' "$PW" | node scripts/serverless-admin-password.mjs patch admins.json --username uncletom > admins.new.json
+npx wrangler kv key put --namespace-id $NS admins --path admins.new.json --remote
+sleep 30                                      # KV is eventually consistent; 401 before that is expected
+printf '%s' "$PW" | node scripts/serverless-admin-password.mjs verify --url https://<worker> --username uncletom
+unset PW
+```
+
+**`--remote` is not optional.** wrangler v4's `kv key get`/`put` default to the *local* Miniflare
+store: the command exits 0, prints "Resource location: local", and the deployment is unchanged —
+indistinguishable from success until the login still fails. Measured in S374 on this deployment: the
+local store held two admins (`uncletom`, `dev`) while production held one, which is the only visible
+symptom of reading the wrong side.
 
 **Deleting the Worker does not delete data.** That is deliberate: the recovery path for a bad deploy
 is a rollback of code, not a rebuild of state.
