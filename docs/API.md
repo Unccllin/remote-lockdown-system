@@ -533,7 +533,7 @@ Acknowledge command execution. Supports idempotent retries via `command_uuid`.
 
 ### POST /api/agent/deadman-report
 
-Deadman switch report — the agent self-locked after failing to reach the server for the grace period.
+Deadman switch report — the agent self-locked after being flagged **stolen** and failing to reach the server for the grace period (`DEADMAN_TIMEOUT_HOURS`, default 24). A device that is merely offline is never locked by the switch.
 
 | | |
 |---|---|

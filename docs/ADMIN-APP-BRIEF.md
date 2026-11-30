@@ -45,9 +45,12 @@ branch behind a locked-down router behaves exactly like head office.
 7. **Separate duties** — `viewer`, `operator` and `super-admin` roles, so the branch technician
    can flag and recover devices without being able to create or delete administrators.
 
-**Dead-man switch**: if an enrolled laptop cannot reach the console for a set period, it locks
-itself rather than staying silently unprotected. That is the feature that matters when a machine
-is taken somewhere with no network at all.
+**Dead-man switch**: if a laptop is **flagged stolen** and then cannot reach the console for 24
+hours (the default), it locks itself. A thief who takes the machine offline therefore buys at
+most a day, rather than indefinite use of an unprotected laptop. The switch deliberately does
+**not** fire on mere silence: a laptop that sleeps, or is simply off, or is flagged by mistake and
+comes back online, is never locked by it — the condition is *stolen and offline*, not *offline*.
+That distinction is the difference between a safety feature and a fleet that locks itself.
 
 ---
 

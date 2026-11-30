@@ -191,7 +191,7 @@ The primary functional agent — a Windows service with `SERVICE_AUTO_START` run
 | Capability | Source book | Chapter/Section |
 |---|---|---|
 | Covert tracking mode (silent location) | Existing codebase | agent.py lines 6-18, 1870-1876 |
-| Deadman switch (offline auto-lockdown) | Existing codebase | agent.py lines 1937-1992 |
+| Deadman switch (auto-lockdown when **flagged stolen** and offline past the grace period) | Existing codebase | agent.py `check_deadman()` |
 | File encryption (Fernet) | Existing codebase | agent.py lines 377-441 |
 | Lock screen + guardian thread | Existing codebase | agent.py lines 596-648 |
 | BCD lockdown | Existing codebase | bcd_lockdown.py |
@@ -462,7 +462,7 @@ At this point the device is physically disassembled, which is itself evidence of
 - BCD lockdown — bcd_lockdown.py
 - HP UEFI lockdown — hp_uefi_lockdown.py
 - BitLocker PBA — bitlocker_pba.py
-- Deadman switch — agent.py `check_deadman()`
+- Deadman switch — agent.py `check_deadman()` (requires `status == "stolen"` **and** 24 h without a check-in; silence alone never locks a device)
 - Covert tracking mode — agent.py `handle_track()`
 - HMAC-signed HTTP polling — agent.py `checkin()`
 - Adaptive polling — agent.py lines 2291-2293
