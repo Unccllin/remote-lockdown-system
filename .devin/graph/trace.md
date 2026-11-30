@@ -189,6 +189,29 @@ dashboard. **Not verified**: the app running, the wizard, and the authenticated 
 all three until it is off or the build is signed. Evidence:
 `docs/artifacts/s374-windows-install-desktop-amssl3t.txt`.
 
+### Addendum 4 — resetting the Worker's admin password, and the store that wasn't production
+
+Asked for "the password for uncletom": there is none to retrieve (PBKDF2-SHA256 in KV, bcrypt
+locally — one-way by construction), and no API reset exists (`PATCH /api/admins/:id` takes `role`
+only; delete-and-recreate is blocked by the last-super-admin guard). `scripts/set-admin-password.js`
+looks like the answer and is **SQLite-only**, which is what wasted the hour before this.
+
+New: `scripts/serverless-admin-password.mjs` (`patch` replaces one record's salt/hash/iterations and
+leaves id/role/created_at untouched; `verify` does a login round-trip and prints no secrets) plus
+`scripts/test_serverless_admin_password.py` (10 tests, hash checked against `hashlib.pbkdf2_hmac` so
+a wrong mode cannot self-validate). Runbook entry added to `docs/SERVERLESS-DEPLOY.md`.
+
+**The finding worth keeping: wrangler v4's `kv key get`/`put` default to the LOCAL Miniflare store.**
+The first read returned two admins (`uncletom`, `dev`) and the first write reported success, both
+against local dev state, with the deployment untouched. That also reconciled an unexplained
+mismatch — `GET /api/setup/status` had been saying `admins: 1` while a KV read showed two records;
+production has exactly one (`uncletom`, created 2026-10-02). With `--remote`, the reset completed and
+`POST /api/auth/login` returned 401, 401, then **200** with `role=super-admin` and a token — the two
+401s being KV's eventual-consistency window, which is why a single attempt would have reported a
+working reset as broken. The password value is recorded nowhere (S311/S313 rule).
+
+Local Miniflare KV was restored to its pre-test value; the `dev` super-admin it holds is local-only.
+
 ### Next session opening
 
 Verify the Windows half of `store_lock()` on a real Windows host: run two concurrent `brain.py`
