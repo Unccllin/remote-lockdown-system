@@ -31,6 +31,8 @@ Every document is listed below with a one-line description and a relative link.
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Production deployment guide using Docker Compose — step-by-step from build to running stack. |
 | [CODE_SIGNING.md](CODE_SIGNING.md) | Code signing guide for Windows (SmartScreen) and macOS (Gatekeeper) production distribution. |
 | [BACKUP.md](BACKUP.md) | Backup and restore procedures for the database (encryption keys, device data, audit logs). |
+| [WINDOWS-DEPLOYMENT.md](WINDOWS-DEPLOYMENT.md) | Installing the Windows admin console and agent at a client site, including the questions their IT will ask and the Smart App Control refusal that greets an unsigned build. |
+| [SECURE-BOOT-PROVISIONING.md](SECURE-BOOT-PROVISIONING.md) | Per-machine Secure Boot owner-key enrolment for the PBL firmware — the repeatable sequence the D-130 ruling chose. |
 
 ## Testing
 
@@ -53,6 +55,10 @@ Every document is listed below with a one-line description and a relative link.
 | [SERVERLESS-BACKUP.md](SERVERLESS-BACKUP.md) | Encrypted backup and restore: what a backup contains, why it refuses to write without a key, the quarterly drill and its exit condition, and the limits (RPO, merge-not-replace, no off-account copy). |
 | [SERVERLESS-D1-CUTOVER.md](SERVERLESS-D1-CUTOVER.md) | Staged plan for moving state to a relational store, with the exit condition and rollback for each stage, and the migration items that are easy to lose. |
 | [SERVERLESS-COST.md](SERVERLESS-COST.md) | What a fully serverless deployment costs by fleet size, in shillings, including the per-poll cost driver and the crossover against a local VM. |
+| [INFRA-LOG.md](INFRA-LOG.md) | Append-only record of changes made outside the repository (Cloudflare resources, secrets, the build host) — the attribution the deployed-state check cannot give. |
+| [ADMIN-APP-BRIEF.md](ADMIN-APP-BRIEF.md) | What the admin console is and does, written for management and IT decision-makers rather than for the engineer. |
+| [COMPANY-SETUP-COST.md](COMPANY-SETUP-COST.md) | What a deployment costs by fleet size, in shillings with the USD source figures and the FX date beside them. |
+| [EMAIL-TO-MANAGER-SETUP-COST.md](EMAIL-TO-MANAGER-SETUP-COST.md) | The one-page email version of the setup-cost figures — the form the numbers were actually sent in. |
 
 ## Research
 

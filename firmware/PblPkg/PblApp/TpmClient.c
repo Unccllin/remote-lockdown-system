@@ -1279,11 +1279,13 @@ PblTpmNvDefineSpace (
     return EFI_NOT_FOUND;
   }
 
-  // C2 §5.4: Bind the NV index to the platform hierarchy when possible.
-  // Production builds set PcdPblTpmUsePlatformHierarchy=TRUE, which uses
-  // TPM_RH_PLATFORM and adds PPREAD/PPWRITE so the lock state survives
-  // TPM2_Clear(RH_OWNER). Dev/swtpm builds may set it to FALSE if the
-  // platform auth has been randomized by the firmware.
+  // C2 §5.4 / D-134 (ruling 2026-11-02): the index hierarchy is selected by
+  // PcdPblTpmUsePlatformHierarchy, whose default is FALSE — owner hierarchy, the one
+  // stock firmware leaves reachable. TRUE selects TPM_RH_PLATFORM with PPREAD/PPWRITE
+  // (the lock state survives TPM2_Clear(RH_OWNER)) but only works on firmware that
+  // leaves platformAuth empty: stock OVMF randomizes or disables it, so that branch is
+  // kept to reproduce the failure, not to ship. Check PblPkg.dec before believing a
+  // comment here — this block said the opposite until S378.
   UINT32 NvAuthHierarchy;
   if (FixedPcdGetBool (PcdPblTpmUsePlatformHierarchy)) {
     NvAuthHierarchy = (UINT32)TPM_RH_PLATFORM;
@@ -1291,8 +1293,9 @@ PblTpmNvDefineSpace (
     NvAuthHierarchy = (UINT32)TPM_RH_OWNER;
   }
 
-  // D-102: debug removed; the hierarchy is now always TPM_RH_PLATFORM in
-  // production builds (PcdPblTpmUsePlatformHierarchy defaults to TRUE).
+  // D-102: debug removed. The default is the OWNER hierarchy
+  // (PcdPblTpmUsePlatformHierarchy=FALSE, PblPkg.dec:76); the platform branch exists only
+  // for the reproduction builds described above.
 
   UINT32 DefHandles[] = { NvAuthHierarchy };
   UINT8 *Ptr = PblTpmBeginCommandWithSessionAuth (

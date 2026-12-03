@@ -321,25 +321,29 @@ versions sit outside the vulnerable ranges.
 
 ## Environment
 
-- Node.js lives at `~/.local/node/bin` (NOT on default PATH). Prefix commands with
-  `export PATH="/home/cllin/.local/node/bin:$PATH"` or add it to your shell rc.
+- Node.js must be on `PATH`. It is **not** in a fixed place across machines: the original dev box
+  kept it at `~/.local/node/bin` (not on the default PATH), and this one gets it from nvm
+  (`~/.nvm/versions/node/<version>/bin`). Scripts that need it look in those two locations before
+  failing with the paths they tried; do not hard-code one host's home directory.
 - Python 3.14 is the interpreter (`python3`). Agent dev deps live in `agent/.venv`.
-- Docker is NOT installed in this environment — docker-compose configs are validated
-  structurally only (via `scripts/validate-docker.sh`).
+- Docker: see **Docker (installed on this machine)** below. The older note here said Docker was not
+  installed; both that note and the socket permission depend on the host, so read that section and
+  check `docker info` rather than trusting either line.
 
 ## Verification Commands (clean sweep)
 
 ```bash
 # Everything (unified runner): server Jest + agent pytest
-export PATH="/home/cllin/.local/node/bin:$PATH"
+# node must be on PATH — see Environment above; there is no single install location.
 npm test
 
-# Per-component
-cd server   && npm test                       # 843 Jest tests (51 suites)
-scripts/run-agent-tests.sh -q                 # 866 pytest tests (uses agent/.venv)
-cd dashboard && npx vitest run                # 272 Vitest tests (30 files)
-cd electron  && npm test                      # 30 Jest tests
-cd serverless && npm test                     # 429 Vitest tests
+# Per-component. Counts measured 2026-12-03 (S378) by running each command; the other number
+# sets further down this file are historical snapshots, labelled with their dates.
+cd server   && npm test                       # 922 Jest tests (57 suites)
+scripts/run-agent-tests.sh -q                 # 1009 pytest tests (uses agent/.venv)
+cd dashboard && npx vitest run                # 291 Vitest tests (33 files)
+cd electron  && npm test                      # 42 Jest tests
+cd serverless && npm test                     # 597 Vitest tests
 
 # Coverage gate (all 5 components; floors declared per component, dated 2026-10-27)
 make test-coverage
@@ -649,7 +653,8 @@ Electron runs too (`npx electron .` from `electron/`, same `LD_LIBRARY_PATH`); `
 **`make full-verify` now covers all five component suites** (server, agent,
 dashboard, worker, electron) plus the script-level harness tests, E2E, env and
 artifact checks — it previously ran only three of the five while its own comment
-claimed "all 5 test suites". Current measured totals (2026-11-13): server 843 (51 suites),
+claimed "all 5 test suites". **Historical snapshot (2026-11-13, superseded by the
+measured block under "Verification Commands"):** server 843 (51 suites),
 agent 866, dashboard 272 (re-measured 2026-11-19, S305), worker 429, electron 30, API E2E 14,
 script harness 255.
 
@@ -998,7 +1003,9 @@ work — pick up here tomorrow.
 - No renderWithRouter helper (each test redefines MemoryRouter)
 - @testing-library/user-event installed but unused (all use fireEvent)
 - Download buttons not tested (download-installer-btn, download-agent-btn)
-- EnrollPage.jsx has no test file (download logic untested)
+- EnrollPage.jsx is the thinnest-tested page (59% statements, 58% functions); the download
+  branches are the untested part. A test file does exist (EnrollPage.test.jsx) — the older claim
+  here that it had none was stale (S378).
 - No MSW (API mocked via vi.mock, no contract testing)
 - No negative-state tests (loading, 404, network error, malformed JWT)
 
