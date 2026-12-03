@@ -1,6 +1,6 @@
 # BELIEFS.md — Generated View (do not edit; regenerate via `brain.py gen-view`)
 
-Generated: 2026-12-03 10:21:41 — 218 beliefs
+Generated: 2026-12-03 14:17:23 — 221 beliefs
 
 Evidence ladder: assumed < code-read < spec-checked < emulated < real-media < hardware
 
@@ -439,6 +439,12 @@ mkfs.fat 4.2 (2021-01-31)
 |---|--------|----------|-----------|
 | B-147 | proposed | assumed | The serverless coverage gate (serverless/vitest.config.mts) measures every source module ('*.ts' + 'pbl/**/*.ts'), not just worker.ts: the include was widened in S280 after S277-S279's extractions silently escaped it, and the then-current floors (82/75/86/83) still passed on the honest 86.36/82.99/95.04/88.52 measured over the whole module set. |
 
+## harness/verification
+
+| ID | Status | Evidence | Statement |
+|---|--------|----------|-----------|
+| B-219 | proposed | assumed | verify-worker.sh reported PASSED on an unverified remote state until S378: worker-remote-state.sh's exit 2 was mapped to an info line, so the only check that can see a rebuilt Cloudflare account was opt-out by not being logged in |
+
 ## integrations/ui
 
 | ID | Status | Evidence | Statement |
@@ -504,6 +510,18 @@ mkfs.fat 4.2 (2021-01-31)
 | B-198 | confirmed | real-media | The Worker now witnesses KV stalls on the check-in path: watchKv() in kv-store.ts arms a 2 s timer (KV_STALL_WARN_MS) and, if the operation is still pending when it fires, records a per-label stall and logs '[kv-stall] <label> has not settled', with kv_inflight (live) and kv_stalls (history) published on GET /api/health. It names D-225's suspect if the wedge recurs but does not identify the original trigger, which remains unknown. Deployed as Worker version 736f27f3; 7 tests, 5 of which fail if the timer is removed. |
 | B-201 | confirmed | real-media | D1 stage 0 is live on the deployed Worker: database lockdown (979c503f-4f95-464e-845f-dae56ba0520b, WEUR) with d1/schema.sql applied and the env.DB binding deployed as version b0bdc068. Replay protection writes to it (nonces grew 2 -> 3 rows across two MOLE check-ins, newest expiry advancing) while devices stayed at 0 rows, so replay rejection is authoritative and no read path changed. The binding must be named DB: wrangler suggests binding='lockdown' but the code reads env.DB. |
 | B-208 | confirmed | real-media | D-229 is closed: enrolment-token claims are atomic on the Worker via D1's enrollment_claims table (token PRIMARY KEY, INSERT ... ON CONFLICT DO NOTHING, loser gets 401), with the KV read-then-delete retained only as the unbound fallback and pinned by a test that shows both claims win without a binding. Express was already atomic (conditional UPDATE ... WHERE used_at IS NULL + rowCount), so the item was Worker-only. Commit a39cc61; worker 582 tests, 2 of 3 D-229 cases fail when the atomic path is forced off. |
+
+## serverless/audit
+
+| ID | Status | Evidence | Statement |
+|---|--------|----------|-----------|
+| B-220 | proposed | assumed | The Worker's audit index is one KV key written read-modify-write, so two concurrent writes in an isolate can lose an index entry and make it unreachable from GET /api/audit (F-25, predates S378) |
+
+## serverless/tooling
+
+| ID | Status | Evidence | Statement |
+|---|--------|----------|-----------|
+| B-221 | proposed | assumed | wrangler 4.162.0 bundles workerd 1.20261113.1, which refuses compatibility_date 2026-11-25; so make verify-worker could not start workerd from a fresh npm ci until the pin moved to ^4.170.0 |
 
 ## testing/contract
 

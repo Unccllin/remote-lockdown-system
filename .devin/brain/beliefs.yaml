@@ -4722,3 +4722,52 @@ beliefs:
   superseded_by: null
   dependents: []
   notes: ''
+- id: B-219
+  statement: 'verify-worker.sh reported PASSED on an unverified remote state until S378: worker-remote-state.sh''s
+    exit 2 was mapped to an info line, so the only check that can see a rebuilt Cloudflare account was
+    opt-out by not being logged in'
+  domain: harness/verification
+  status: proposed
+  evidence_level: assumed
+  provenance: 'S378 code-read + test: 9 of 20 new tests fail against the pre-fix scripts'
+  source: scripts/verify-worker.sh, scripts/remote-state-verdict.sh, docs/artifacts/s378-gate-integrity.txt
+  asserted: '2026-12-03'
+  last_verified: null
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-220
+  statement: The Worker's audit index is one KV key written read-modify-write, so two concurrent writes
+    in an isolate can lose an index entry and make it unreachable from GET /api/audit (F-25, predates
+    S378)
+  domain: serverless/audit
+  status: proposed
+  evidence_level: assumed
+  provenance: S378 code-read of kv-store.addAuditEntry; no fix, the two candidate designs differ in failure
+    mode
+  source: serverless/kv-store.ts
+  asserted: '2026-12-03'
+  last_verified: null
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-221
+  statement: wrangler 4.162.0 bundles workerd 1.20261113.1, which refuses compatibility_date 2026-11-25;
+    so make verify-worker could not start workerd from a fresh npm ci until the pin moved to ^4.170.0
+  domain: serverless/tooling
+  status: proposed
+  evidence_level: assumed
+  provenance: 'S378 real run: wrangler dev printed ''newest date supported by this server binary is 2026-11-20'';
+    after the bump the gate ran end to end'
+  source: serverless/wrangler.toml, serverless/package.json, docs/artifacts/s378-gate-integrity.txt
+  asserted: '2026-12-03'
+  last_verified: null
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
