@@ -11050,6 +11050,8 @@ None. No ledger item was closed; this session's work is not tracked by a debt en
 - `docs/artifacts/s378-deployed-state-ci.txt`
 - `docs/artifacts/s378-drift-sweep.txt`
 - `docs/artifacts/s378-backup-and-signing.txt`
+- `docs/artifacts/s378-f04-evidence-tier.txt` (rework: the VM paths demoted to `verified-in-sandbox`)
+- `docs/artifacts/s378-merge-blocker-and-audit-race.txt` (F-19 adoption proof; F-25 race and both fixes)
 
 ### Next session opening
 

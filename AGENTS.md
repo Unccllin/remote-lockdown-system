@@ -353,10 +353,14 @@ make test-coverage
 # dashboard/serverless configs to be ESM (serverless uses vitest.config.mts).
 cd server && npm audit --audit-level=high      # must exit 0
 cd dashboard && ../scripts/audit-with-exceptions.sh
-# electron is NOT in the CI gate, which is how 23 moderate findings accumulated there
-# unnoticed; it is 0 since S341 and worth a local look. Keep the overrides scoped —
-# a blanket glob override hangs @electron/asar (see the Dependabot section above).
-cd electron && npm audit --audit-level=moderate   # must exit 0
+# electron WAS outside every CI gate until S378, which is how 23 moderate findings
+# accumulated there unnoticed (S341 cleared them). ci.yml now runs the exception
+# wrapper for electron and serverless on every push; this line is the local equivalent.
+# A critical cross-spawn advisory was live in electron's lockfile when the gate was
+# added. Keep the overrides scoped — a blanket glob override hangs @electron/asar
+# (see the Dependabot section above), and tar stays an accepted risk because tar@8
+# is ESM-only while electron-builder is CommonJS.
+cd electron && ../scripts/audit-with-exceptions.sh   # must exit 0
 
 # Static analysis (Semgrep p/default). Every finding must be fixed or listed in
 # scripts/sast-exceptions.json with a disposition + reason; ERROR is never
