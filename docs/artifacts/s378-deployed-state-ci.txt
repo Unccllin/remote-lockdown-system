@@ -1,0 +1,70 @@
+s378-deployed-state-ci.txt — F-03 (the live-state check becomes a CI job), F-27 (its SKIP message
+promised a variable the code ignored), F-12 (publishing the built binaries, opt-in)
+branch: sisyphus/improvements  date: 2026-12-03T10:52:30Z
+
+=== F-27: the variable the SKIP message told you to set was never read ===
+  before: TOKEN came only from $HOME/.config/.wrangler/config/default.toml, while the SKIP text
+          said 'set CLOUDFLARE_API_TOKEN to enable'. A CI runner cannot have that file, so the
+          one place the check was needed was the one place it always skipped.
+  now   : CLOUDFLARE_API_TOKEN is read first, the config-file OAuth token is the fallback, and
+          CLOUDFLARE_ACCOUNT_ID pins the account (whoami may list several).
+  teeth : against the pre-fix script 2 of the 4 new tests fail —
+          test_api_token_is_used_when_no_wrangler_config_exists, test_account_id_can_be_pinned.
+
+=== the CI shape, run against the real account (token only in the environment) ===
+  [32m[PASS][0m KV namespace 38b15b23bf2048ee845457e8f522d2b9 exists in account eb7daee7153944d8aa34aac1c3f6d5f3
+  [32m[PASS][0m D1 lockdown (133c4620-78e5-4339-9afb-e667f841092f) exists with 7 user tables
+  [32m[PASS][0m the deployed Worker lockdown-serverless has 1 cron schedule(s)
+  [32mremote state matches wrangler.toml[0m
+  exit=0
+
+=== no credential is still not a pass ===
+  [33m[SKIP][0m wrangler is not authenticated (run 'npx wrangler login'); remote state NOT verified
+  exit=2
+
+=== one working directory per run (a fixed /tmp name let a test overwrite an operator's data) ===
+  167:WORK="$(mktemp -d)" || { skip "could not create a working directory"; exit 2; }
+  168:trap 'rm -rf "$WORK"' EXIT
+
+=== what the workflow runs before any network call ===
+  parser checks passed: 7
+
+=== F-03: the new job ===
+  on:
+    push:
+      branches: [master]
+    schedule:
+      - cron: '0 5 * * *' # daily, before the 03:00 UTC backup's next run is due again
+    workflow_dispatch:
+  
+    deployed-state:
+      name: Deployed Worker State
+      runs-on: ubuntu-latest
+        - name: Parser self-test (no network)
+          run: ./scripts/worker-remote-state.sh --selftest
+  
+        - name: Require the credential
+          env:
+            CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          run: |
+            if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+              echo "::error title=Deployed state UNVERIFIED::CLOUDFLARE_API_TOKEN is not configured. This job asks the live Cloudflare account whether the KV namespace, the D1 database and the cron trigger in serverless/wrangler.toml still exist. Without the secret it would verify nothing, so it fails instead. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings -> Secrets and variables -> Actions."
+        - name: Verify the deployed state
+          env:
+            CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+            CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          run: ./scripts/worker-remote-state.sh
+
+=== F-12: publishing is opt-in and refuses to report a publish that did not happen ===
+        - name: Publish the set to the Worker (opt-in)
+          if: ${{ inputs.publish == true }}
+          shell: pwsh
+          env:
+            CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+            CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          run: |
+            if (-not $env:CLOUDFLARE_API_TOKEN) {
+              Write-Error 'publish was requested but CLOUDFLARE_API_TOKEN is not configured; refusing to report a publish that did not happen'
+              exit 1
+            }
+            node scripts/publish-serverless-binaries.mjs --dir agent/dist

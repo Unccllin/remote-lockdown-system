@@ -7,6 +7,11 @@ name: Windows artifacts
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the built set to the Worker KV (otherwise the run only produces a workflow artefact)'
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -51,3 +56,22 @@ jobs:
           path: agent/dist/*.exe
           if-no-files-found: error
           retention-days: 30
+
+      # F-12 (S378): this job built the binaries and published them nowhere, which is why
+      # /api/download/agent-installer and /api/download/service returned 404 while the agent and
+      # installer routes served an older set. It stays opt-in on purpose: writing production KV on
+      # a tag push would make every release publish four binaries as a side effect, and the update
+      # metadata still needs a signed release (F-08). The script itself refuses a mixed-vintage set
+      # and compares each file's sha256 after the public route serves it back.
+      - name: Publish the set to the Worker (opt-in)
+        if: ${{ inputs.publish == true }}
+        shell: pwsh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if (-not $env:CLOUDFLARE_API_TOKEN) {
+            Write-Error 'publish was requested but CLOUDFLARE_API_TOKEN is not configured; refusing to report a publish that did not happen'
+            exit 1
+          }
+          node scripts/publish-serverless-binaries.mjs --dir agent/dist

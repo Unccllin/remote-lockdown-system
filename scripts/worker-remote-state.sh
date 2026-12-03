@@ -161,19 +161,28 @@ if [ "${1:-}" = "--selftest" ]; then
   exit 0
 fi
 
+# Fixed /tmp names collided badly enough to be noticed in S378: a unit test driving this script
+# overwrote the whoami JSON an operator run had just written, and the run then verified the wrong
+# account. One directory per invocation, removed on exit.
+WORK="$(mktemp -d)" || { skip "could not create a working directory"; exit 2; }
+trap 'rm -rf "$WORK"' EXIT
+
 command -v npx >/dev/null || { skip "npx not found; cannot query the account"; exit 2; }
 [ -f "$CONFIG" ] || { fail "$CONFIG missing"; exit 1; }
 
 # Strip ANSI for parsing; wrangler colours its output when it thinks it is on a tty.
 clean() { sed -e 's/\x1b\[[0-9;]*m//g'; }
 
-if ! ( cd "$ROOT/serverless" && npx --no-install wrangler whoami --json >/tmp/wrs-whoami.json 2>/dev/null ); then
-  if ! ( cd "$ROOT/serverless" && npx wrangler whoami --json >/tmp/wrs-whoami.json 2>/dev/null ); then
+if ! ( cd "$ROOT/serverless" && npx --no-install wrangler whoami --json >$WORK/wrs-whoami.json 2>/dev/null ); then
+  if ! ( cd "$ROOT/serverless" && npx wrangler whoami --json >$WORK/wrs-whoami.json 2>/dev/null ); then
     skip "wrangler is not authenticated (run 'npx wrangler login'); remote state NOT verified"
     exit 2
   fi
 fi
-ACCOUNT_ID=$(python3 -c 'import json;print((json.load(open("/tmp/wrs-whoami.json")).get("accounts") or [{}])[0].get("id",""))' 2>/dev/null)
+ACCOUNT_ID=$(python3 -c 'import json,sys;print((json.load(open(sys.argv[1])).get("accounts") or [{}])[0].get("id",""))' "$WORK/wrs-whoami.json" 2>/dev/null)
+# In CI the account is pinned by a secret: `whoami` can list several accounts, and taking the first
+# would silently verify the wrong one.
+ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$ACCOUNT_ID}"
 [ -n "$ACCOUNT_ID" ] || { skip "could not read an account id from 'wrangler whoami --json'"; exit 2; }
 
 # --- 1. KV namespace resolves ------------------------------------------------------------------
@@ -181,13 +190,13 @@ KV_ID=$(config_value id)
 if [ -z "$KV_ID" ]; then
   fail "no KV namespace id found in $CONFIG"
 else
-  if ! ( cd "$ROOT/serverless" && npx wrangler kv namespace list 2>/dev/null | clean >/tmp/wrs-kv.json ); then
+  if ! ( cd "$ROOT/serverless" && npx wrangler kv namespace list 2>/dev/null | clean >$WORK/wrs-kv.json ); then
     fail "could not list KV namespaces (account $ACCOUNT_ID)"
-  elif grep -q '^\[$' /tmp/wrs-kv.json || grep -q '^\[' /tmp/wrs-kv.json; then
-    if kv_namespace_ids </tmp/wrs-kv.json | grep -qx "$KV_ID"; then
+  elif grep -q '^\[$' "$WORK/wrs-kv.json" || grep -q '^\[' "$WORK/wrs-kv.json"; then
+    if kv_namespace_ids <"$WORK/wrs-kv.json" | grep -qx "$KV_ID"; then
       pass "KV namespace $KV_ID exists in account $ACCOUNT_ID"
     else
-      fail "KV namespace $KV_ID from wrangler.toml DOES NOT EXIST in account $ACCOUNT_ID — a deploy would bind nothing and every KV call would throw (10013). Known ids: $(kv_namespace_ids </tmp/wrs-kv.json | tr '\n' ' ')"
+      fail "KV namespace $KV_ID from wrangler.toml DOES NOT EXIST in account $ACCOUNT_ID — a deploy would bind nothing and every KV call would throw (10013). Known ids: $(kv_namespace_ids <"$WORK/wrs-kv.json" | tr '\n' ' ')"
     fi
   else
     fail "unexpected 'wrangler kv namespace list' output (not JSON)"
@@ -200,16 +209,16 @@ D1_NAME=$(config_value database_name)
 if [ -z "$D1_ID" ]; then
   fail "no D1 database_id found in $CONFIG"
 else
-  if ! ( cd "$ROOT/serverless" && npx wrangler d1 list --json 2>/dev/null | clean >/tmp/wrs-d1.json ); then
+  if ! ( cd "$ROOT/serverless" && npx wrangler d1 list --json 2>/dev/null | clean >$WORK/wrs-d1.json ); then
     fail "could not list D1 databases (account $ACCOUNT_ID)"
   else
-    ROW=$(d1_row "$D1_ID" </tmp/wrs-d1.json)
+    ROW=$(d1_row "$D1_ID" <$WORK/wrs-d1.json)
     case "$ROW" in
       found*)
         # Existence proved by the listing; table count proved by asking the database itself.
         if ( cd "$ROOT/serverless" && npx wrangler d1 execute "$D1_NAME" --remote --json \
-              --command "select count(*) as c from sqlite_master where type='table' and name not like 'sqlite_%' and name not like '\\_cf\\_%' escape '\\'" 2>/dev/null | clean >/tmp/wrs-d1-count.json ); then
-          T=$(table_count </tmp/wrs-d1-count.json)
+              --command "select count(*) as c from sqlite_master where type='table' and name not like 'sqlite_%' and name not like '\\_cf\\_%' escape '\\'" 2>/dev/null | clean >$WORK/wrs-d1-count.json ); then
+          T=$(table_count <$WORK/wrs-d1-count.json)
           case "$T" in
             0) fail "D1 $D1_NAME ($D1_ID) exists but has 0 tables — apply serverless/d1/schema.sql --remote (nonce insert and enrolment claims throw until you do)" ;;
             ''|*[!0-9]*) fail "could not parse the table count from D1 $D1_NAME" ;;
@@ -227,17 +236,21 @@ else
 fi
 
 # --- 3. The deployed Worker has a cron trigger -------------------------------------------------
-# No wrangler subcommand exposes schedules, so this asks the API. The OAuth token lives in the
-# wrangler config file; when it cannot be read this is a loud SKIP, never a pass.
+# No wrangler subcommand exposes schedules, so this asks the API. The token is the CI-shaped one
+# (CLOUDFLARE_API_TOKEN) when it exists, because a workflow has no wrangler config file; otherwise
+# the local OAuth token from `wrangler login`. S378: this block's SKIP message promised
+# CLOUDFLARE_API_TOKEN support that the code did not have — it only ever read the config file, so a
+# CI runner would always have taken the SKIP path while the message told the operator to set a
+# variable that would have been ignored.
 TOKEN_FILE="$HOME/.config/.wrangler/config/default.toml"
-TOKEN=""
-[ -f "$TOKEN_FILE" ] && TOKEN=$(grep -m1 '^oauth_token' "$TOKEN_FILE" | sed 's/^[^=]*=[[:space:]]*"//; s/"$//')
+TOKEN="${CLOUDFLARE_API_TOKEN:-}"
+[ -n "$TOKEN" ] || { [ -f "$TOKEN_FILE" ] && TOKEN=$(grep -m1 '^oauth_token' "$TOKEN_FILE" | sed 's/^[^=]*=[[:space:]]*"//; s/"$//'); }
 if [ -z "$TOKEN" ]; then
-  skip "no wrangler OAuth token at $TOKEN_FILE — cron schedules NOT verified (set CLOUDFLARE_API_TOKEN to enable)"
+  skip "no CLOUDFLARE_API_TOKEN and no wrangler OAuth token at $TOKEN_FILE — cron schedules NOT verified"
 else
   if curl -sS -m 30 "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/workers/scripts/$SCRIPT_NAME/schedules" \
-        -H "Authorization: Bearer $TOKEN" >/tmp/wrs-sched.json 2>/dev/null; then
-    N=$(schedule_count </tmp/wrs-sched.json)
+        -H "Authorization: Bearer $TOKEN" >$WORK/wrs-sched.json 2>/dev/null; then
+    N=$(schedule_count <$WORK/wrs-sched.json)
     case "$N" in
       0) fail "the deployed Worker $SCRIPT_NAME has NO cron trigger — no retention, no alerts, no backups. Restore it with 'npx wrangler triggers deploy' (or a deploy from a config that declares [triggers])" ;;
       [1-9]*) pass "the deployed Worker $SCRIPT_NAME has $N cron schedule(s)" ;;
