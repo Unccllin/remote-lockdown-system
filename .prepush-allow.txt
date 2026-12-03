@@ -6,3 +6,5 @@ assigned-secret:agent/installer_gui.py  # non-values: a parameter type annotatio
 assigned-secret:dashboard/src/pages/EnrollPage.jsx  # non-values: object and template keys whose values are runtime variables
 assigned-secret:dashboard/src/pages/SetupPage.jsx  # non-values: form state initialised empty, and a human-readable validation message
 assigned-secret:serverless/README.md  # the local-dev curl example uses a human-readable placeholder as the password value, not a credential
+assigned-secret:scripts/worker-remote-state.sh  # non-value: an environment reference assigned to a variable; there is no literal credential on the line
+assigned-secret:serverless/worker.ts  # non-values: a ternary whose two branch labels sit either side of a colon, plus object keys assigned from variables
