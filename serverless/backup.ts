@@ -356,7 +356,62 @@ export async function listBackups(
     .sort((a, b) => b.key.localeCompare(a.key));
 }
 
-/** Fetch one backup object by key. */
+/**
+ * How old the newest backup may be before the freshness check calls it stale (F-11).
+ *
+ * The pass runs daily at 03:00 UTC, so 26 hours allows a missed tick plus normal cron jitter and
+ * still fires before a second day goes by. Configurable through BACKUP_MAX_AGE_HOURS for a
+ * deployment whose retention policy differs.
+ */
+export const DEFAULT_BACKUP_MAX_AGE_HOURS = 26;
+
+export interface BackupFreshness {
+  /** ok = recent enough; stale = exists but too old; missing = none at all; unconfigured = no bucket. */
+  state: 'ok' | 'stale' | 'missing' | 'unconfigured';
+  newest: string | null;
+  age_hours: number | null;
+}
+
+/**
+ * Is there a backup, and is it recent (F-11)?
+ *
+ * Why this exists: the 03:00 pass records `backup_skipped` when it cannot write, which is an audit
+ * entry nobody is watching, and when the pass never runs at all — no cron trigger, a redeploy that
+ * dropped the schedule, a wedged queue — nothing is written anywhere. From outside, "there are no
+ * backups" and "nobody has looked" were the same observation, and §8 of
+ * docs/BACKEND-COMPLEXITY-AND-NAVIGATION.md listed "nobody knows whether a restore would work"
+ * as a funded gap rather than a check.
+ *
+ * Reads the object store, not the audit trail: the audit entry says a pass *tried*, this says an
+ * object *exists*.
+ */
+export async function assessBackupFreshness(
+  env: Env,
+  now: number = Date.now(),
+  maxAgeHours: number = DEFAULT_BACKUP_MAX_AGE_HOURS,
+): Promise<BackupFreshness> {
+  if (!env.BACKUPS) return { state: 'unconfigured', newest: null, age_hours: null };
+
+  const backups = await listBackups(env);
+  if (backups.length === 0) return { state: 'missing', newest: null, age_hours: null };
+
+  // listBackups sorts newest-first by key, and keys are `backups/<ISO-ish stamp>.rmlb`.
+  const newest = backups[0];
+  const stamp = Date.parse(newest.uploaded);
+  if (!Number.isFinite(stamp)) {
+    // An unreadable timestamp is not evidence of freshness.
+    return { state: 'stale', newest: newest.key, age_hours: null };
+  }
+  const ageHours = (now - stamp) / 3_600_000;
+  return {
+    state: ageHours > maxAgeHours ? 'stale' : 'ok',
+    newest: newest.key,
+    age_hours: Math.round(ageHours * 10) / 10,
+  };
+}
+
+/**
+ * Fetch one backup object by key. */
 export async function readBackup(env: Env, key: string): Promise<Uint8Array | null> {
   if (!env.BACKUPS) return null;
   if (!key.startsWith(BACKUP_PREFIX)) return null;

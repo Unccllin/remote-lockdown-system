@@ -108,6 +108,11 @@ export interface Env {
   /** Backup retention in days (default 30). */
   BACKUP_RETENTION_DAYS?: string;
   /**
+   * How old the newest backup may be before the hourly freshness check reports it stale
+   * (default 26 hours — a daily 03:00 pass plus a missed tick). F-11.
+   */
+  BACKUP_MAX_AGE_HOURS?: string;
+  /**
    * Google Geolocation key, provisioned into the enrolment response at install
    * time (ruling C, S306 — see docs/adr/ADR-008-geolocation-key-delivery.md).
    * Optional on purpose: unset means the response omits google_api_key entirely.

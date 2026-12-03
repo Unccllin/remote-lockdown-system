@@ -10,12 +10,26 @@ therefore have to agree, and each has a failure mode worth naming:
 |---|---|---|
 | Device | `C:\ProgramData\LockdownAgent\update_signing.pub`, named by `update_public_key` in `config.json` | Device reports `update_verification: sha256-only` (unpinned) or `key-unreadable` (fails closed — no update applies) |
 | Server | `UPDATE_PUBLIC_KEY_PEM` → path to the public key, staged into generated installers | Generated configs omit the pin entirely, so devices stay unpinned |
-| CI | `secrets.UPDATE_SIGNING_KEY` → the **private** key, used by `scripts/sign-release-metadata.py` | If unset, the release is published `--unsigned` and the workflow prints a loud warning; pinned agents will refuse it |
+| CI | `secrets.UPDATE_SIGNING_KEY` → the **private** key, used by `scripts/sign-release-metadata.py` | If unset, the release job **fails** (F-08, S378). It used to publish `--unsigned` with a warning, so a tag could ship metadata every pinned agent refuses while the job went green. |
 
-`release.yml` already runs `scripts/sign-release-metadata.py` with `UPDATE_SIGNING_KEY` and
-falls back to `--unsigned` with an `::warning` annotation when the secret is absent, so the
-pipeline supports signing today — what it cannot check is whether the secret holds the same
-key the fleet pins.
+### Publishing an unsigned release on purpose
+
+An unsigned release is now an explicit, recorded decision rather than a side effect. When
+`UPDATE_SIGNING_KEY` is absent:
+
+- the release job calls `scripts/sign-release-metadata.py` **without** `--unsigned`, which exits 2
+  with `--key is required (or pass --unsigned ...)` — the failure lands in the release, not on the
+  fleet;
+- to publish unsigned anyway, set the repository variable `ALLOW_UNSIGNED_RELEASE=true`
+  (Settings → Secrets and variables → Actions → Variables). The job then prints an `::warning`
+  naming the consequence and passes `--unsigned`.
+
+Choose it deliberately: a pinned agent refuses the release and stays on its current version, so the
+fleet simply does not update — which is safe, and which nobody will notice unless they look.
+
+`release.yml` runs `scripts/sign-release-metadata.py` with `UPDATE_SIGNING_KEY` and refuses
+to publish when it is absent unless `ALLOW_UNSIGNED_RELEASE=true`, so the pipeline supports
+signing today — what it cannot check is whether the secret holds the same key the fleet pins.
 
 Operationally:
 

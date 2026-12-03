@@ -2143,7 +2143,15 @@ async function handleDetailedHealth(env: Env): Promise<Response> {
 // ---------------------------------------------------------------------------
 
 import { runAlertTick, sendNotification } from './alerts';
-import { backupFailed, listBackups, readBackup, restoreBackup, writeBackup } from './backup';
+import {
+  DEFAULT_BACKUP_MAX_AGE_HOURS,
+  assessBackupFreshness,
+  backupFailed,
+  listBackups,
+  readBackup,
+  restoreBackup,
+  writeBackup,
+} from './backup';
 
 /** The backup hour, UTC. Retention/alerts are hourly; the full export is daily. */
 // NOT exported, for the same reason as MUTATION_QUEUE_WAIT_MS above.
@@ -2159,6 +2167,72 @@ export function shouldRunBackup(controller: ScheduledEvent | { scheduledTime?: n
   const when = controller?.scheduledTime;
   if (typeof when !== 'number' || !Number.isFinite(when)) return true;
   return new Date(when).getUTCHours() === BACKUP_HOUR_UTC;
+}
+
+/** KV key holding the last observed backup-health state, so alerts fire on transitions only. */
+const BACKUP_HEALTH_KEY = 'backup_health';
+
+/** BACKUP_MAX_AGE_HOURS, or the daily-pass default when unset or malformed. */
+function backupMaxAgeHours(env: Env): number {
+  const raw = Number(env.BACKUP_MAX_AGE_HOURS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_BACKUP_MAX_AGE_HOURS;
+}
+
+/**
+ * Assert that a backup exists and is recent (F-11).
+ *
+ * The 03:00 pass records `backup_skipped` when it cannot write — an audit entry nobody is watching
+ * — and when the pass never runs at all (no cron trigger, a redeploy that dropped the schedule, a
+ * wedged queue) nothing is written anywhere. So "there are no backups" and "nobody has looked"
+ * were the same observation from outside.
+ *
+ * Runs on every hourly tick, before the 03:00 gate, and reports only on a *transition*: hourly
+ * repetition for a condition that lasts a week is how an alert stops being read, and the whole
+ * point of this item is that one notification survives being ignored once. Reads the object store
+ * rather than the audit trail — an entry says a pass tried, an object says a backup exists.
+ */
+async function checkBackupFreshness(env: Env): Promise<void> {
+  const freshness = await assessBackupFreshness(env, Date.now(), backupMaxAgeHours(env));
+  if (freshness.state === 'unconfigured') return; // no bucket: the write pass already records it
+
+  const raw = await env.LOCKDOWN_KV.get(BACKUP_HEALTH_KEY);
+  let previous: string | null = null;
+  if (raw) {
+    try {
+      previous = (JSON.parse(raw) as { state?: string }).state ?? null;
+    } catch {
+      previous = null; // a corrupt record means "unknown", and unknown is re-reported
+    }
+  }
+  if (freshness.state === previous) return;
+
+  await env.LOCKDOWN_KV.put(
+    BACKUP_HEALTH_KEY,
+    JSON.stringify({ ...freshness, observed_at: new Date().toISOString() }),
+  );
+
+  if (freshness.state === 'ok') {
+    if (previous) {
+      await addAuditEntry(
+        env, 'system', 'backup_fresh_again',
+        `newest=${freshness.newest} age_hours=${freshness.age_hours}`,
+      );
+    }
+    return;
+  }
+
+  const missing = freshness.state === 'missing';
+  await addAuditEntry(
+    env, 'system', missing ? 'backup_missing' : 'backup_stale',
+    `newest=${freshness.newest ?? 'none'} age_hours=${freshness.age_hours ?? 'unknown'}`,
+  );
+  await sendNotification(env, missing ? 'backup.missing' : 'backup.stale', {
+    newest_backup: freshness.newest,
+    age_hours: freshness.age_hours,
+    message: missing
+      ? 'No backup object exists. The fleet is unrecoverable until one is written.'
+      : `The newest backup is older than the ${backupMaxAgeHours(env)}-hour ceiling.`,
+  });
 }
 
 /**
@@ -2231,6 +2305,14 @@ export default {
     // Only on the 03:00 UTC tick: the cron now fires hourly so a stale device is noticed within
     // the hour, but a backup walks every device, command and report, so it stays daily. Manual
     // backups go through POST /api/admin/backups, which is also the restore drill.
+    // F-11: runs on every tick, not only the 03:00 one — a missing schedule writes no backup and
+    // therefore leaves no audit entry either, which is the case this check exists for.
+    try {
+      await checkBackupFreshness(env);
+    } catch (error) {
+      await recordScheduledFailure(env, 'backup freshness', error);
+    }
+
     if (!shouldRunBackup(controller)) {
       return;
     }

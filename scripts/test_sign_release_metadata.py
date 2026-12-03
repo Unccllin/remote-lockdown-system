@@ -389,6 +389,32 @@ def test_out_writes_the_same_document_it_prints(keypair, artifacts, tmp_path):
     assert "Wrote" in result.stdout
 
 
+# ---------------------------------------------------------------------------
+# F-08: an unsigned release must be an explicit decision, not a warning
+# ---------------------------------------------------------------------------
+# The release job used to fall back to --unsigned with a ::warning:: when
+# UPDATE_SIGNING_KEY was absent, so a tag could ship update metadata that every
+# pinned agent refuses while the job went green — the failure only visible on the
+# fleet. SOURCE (grep): the workflow's fall-through call must not carry --unsigned.
+
+
+def test_release_refuses_unsigned_metadata_without_an_explicit_opt_out():
+    workflow = (SCRIPT.parent.parent / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "ALLOW_UNSIGNED_RELEASE: ${{ vars.ALLOW_UNSIGNED_RELEASE }}" in workflow, (
+        "the release job no longer maps the opt-out variable"
+    )
+
+    calls = [line.strip() for line in workflow.splitlines() if "sign-release-metadata.py" in line]
+    assert len(calls) == 3, f"expected three signing paths (key, opt-out, refuse), found {calls}"
+    assert calls[-1].endswith('"${args[@]}"'), (
+        f"the fall-through branch still passes a mode flag: {calls[-1]}"
+    )
+    assert "--unsigned" in calls[1], "the explicitly allowed branch must be the one that publishes unsigned"
+    assert "--key" in calls[0]
+
+
 if __name__ == "__main__":
     from script_test_runner import run
 

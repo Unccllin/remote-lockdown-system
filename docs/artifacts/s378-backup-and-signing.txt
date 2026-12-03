@@ -1,0 +1,41 @@
+s378-backup-and-signing.txt — F-11 (a backup that stops happening says so) and F-08 (an unsigned
+release is now a failed release, not a warning)
+branch: sisyphus/improvements  date: 2026-12-03T11:08:45Z
+
+=== F-11: the freshness check, measured ===
+        Tests  23 passed (23)
+  states: ok | stale (>26h, BACKUP_MAX_AGE_HOURS) | missing (no object at all) |
+          unconfigured (no bucket — the write pass already records that refusal)
+  the cron calls it on EVERY tick, before the 03:00 gate:
+  2308:    // F-11: runs on every tick, not only the 03:00 one — a missing schedule writes no backup and
+  2309-    // therefore leaves no audit entry either, which is the case this check exists for.
+  2310-    try {
+  2311-      await checkBackupFreshness(env);
+  2312-    } catch (error) {
+  reporting is transition-only (backup_missing / backup_stale once, backup_fresh_again on
+  recovery) because an hourly alert for a week-long condition is an alert nobody reads.
+
+=== why it reads the object store and not the audit log ===
+  an audit entry says a pass TRIED; an object says a backup EXISTS. When the cron trigger is
+  missing (the 2026-11-30 rebuild) no pass runs, so there is no entry either — the condition
+  this check exists for leaves no trace in the place it was being looked for.
+
+=== F-08: three signing paths, and the fall-through refuses ===
+  460:            scripts/sign-release-metadata.py "${args[@]}" --key "$keyfile"
+  467:            scripts/sign-release-metadata.py "${args[@]}" --unsigned
+  473:            scripts/sign-release-metadata.py "${args[@]}"
+  no key, no opt-out:
+    ERROR: --key is required (or pass --unsigned to publish unverifiable metadata)
+    exit=2
+  opt-out branch (ALLOW_UNSIGNED_RELEASE=true) still publishes unsigned, loudly:
+    ::warning title=Unsigned release, explicitly allowed:: ... agents with a pinned update key
+    will REFUSE this release and stay on their current version.
+
+=== teeth: the workflow gate's test against the pre-fix workflow ===
+  1 failed, 18 passed in 1.01s
+  after restore: 19 passed in 1.00s
+
+=== regression sweep ===
+  serverless: 602 tests, 8 files, tsc exit 0
+  25 script suites pass
+  all 8 workflow files parse

@@ -416,9 +416,14 @@ jobs:
 
       - name: Sign the release metadata (per platform)
         env:
-          # Ed25519 private key PEM. Absent => the metadata is published unsigned,
-          # which a pinned agent refuses; that is a warning, not a silent success.
+          # Ed25519 private key PEM.
+          #
+          # F-08 (S378): absent means the release FAILS. It used to publish unsigned metadata with
+          # a ::warning::, so a tag could ship an update every pinned agent refuses while the job
+          # went green — the failure only visible on the fleet. Publishing unsigned is now an
+          # explicit, recorded decision: set the repository variable ALLOW_UNSIGNED_RELEASE=true.
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          ALLOW_UNSIGNED_RELEASE: ${{ vars.ALLOW_UNSIGNED_RELEASE }}
           REF_NAME: ${{ github.ref_name }}
           # Bound through env rather than interpolated into the script (zizmor:
           # template-injection) and read from the previous step, not from the tag.
@@ -454,12 +459,18 @@ jobs:
             printf '%s\n' "$UPDATE_SIGNING_KEY" > "$keyfile"
             scripts/sign-release-metadata.py "${args[@]}" --key "$keyfile"
             rm -f "$keyfile"
-          else
-            msg="::warning title=Unsigned release metadata::UPDATE_SIGNING_KEY is not set — "
-            msg+="agents with a pinned update key will REFUSE this release. See "
-            msg+="docs/CODE_SIGNING.md."
+          elif [ "${ALLOW_UNSIGNED_RELEASE:-}" = "true" ]; then
+            msg="::warning title=Unsigned release, explicitly allowed::UPDATE_SIGNING_KEY is not "
+            msg+="set and ALLOW_UNSIGNED_RELEASE=true. Agents with a pinned update key will REFUSE "
+            msg+="this release and stay on their current version. See docs/CODE_SIGNING.md."
             echo "$msg"
             scripts/sign-release-metadata.py "${args[@]}" --unsigned
+          else
+            # No key and no explicit opt-out: let the script refuse, which it already does with a
+            # named message ("--key is required (or pass --unsigned ...)"). This branch exists so
+            # the refusal happens here, in the release job, instead of as a green release whose
+            # metadata every pinned agent rejects.
+            scripts/sign-release-metadata.py "${args[@]}"
           fi
 
       - name: Upload agent_release metadata

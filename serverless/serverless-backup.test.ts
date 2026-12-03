@@ -377,3 +377,69 @@ describe('cron cadence: hourly tick, daily backup', () => {
     expect([...r2.objects.keys()].filter((k) => k.startsWith('backups/'))).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// F-11: a backup that stops happening must say so
+// ---------------------------------------------------------------------------
+// The 03:00 pass records `backup_skipped` when it cannot write, and when the pass never runs at
+// all (no cron trigger, a redeploy that dropped the schedule) nothing is recorded anywhere. From
+// outside, "there are no backups" and "nobody has looked" were the same observation.
+describe('backup freshness', () => {
+  async function auditActions(): Promise<string[]> {
+    const raw = (await kv.get('audit_index')) as string | null;
+    const index = raw ? (JSON.parse(raw) as Array<{ id: string }>) : [];
+    const actions: string[] = [];
+    for (const item of index) {
+      const entry = (await kv.get(`audit:${item.id}`)) as string | null;
+      if (entry) actions.push((JSON.parse(entry) as { action: string }).action);
+    }
+    return actions;
+  }
+
+  const tick = { scheduledTime: Date.UTC(2026, 10, 24, 4, 0, 0) }; // 04:00 — not the backup hour
+  const scheduler = (e: unknown) =>
+    (worker as unknown as { scheduled: (c: unknown, env: unknown) => Promise<void> }).scheduled(tick, e);
+
+  it('reports missing when no backup object exists', async () => {
+    const freshness = await backup.assessBackupFreshness(env as never, Date.now());
+    expect(freshness.state).toBe('missing');
+    expect(freshness.newest).toBeNull();
+  });
+
+  it('reports ok for a recent backup and stale past the ceiling', async () => {
+    await seed();
+    await backup.writeBackup(env as never);
+
+    const now = Date.now();
+    expect((await backup.assessBackupFreshness(env as never, now)).state).toBe('ok');
+    // 30 hours later the same object is past the 26-hour ceiling.
+    const later = now + 30 * 3_600_000;
+    const stale = await backup.assessBackupFreshness(env as never, later);
+    expect(stale.state).toBe('stale');
+    expect(stale.age_hours).toBeGreaterThan(26);
+  });
+
+  it('reports unconfigured without a bucket, rather than missing', async () => {
+    const noBucket = { ...env, BACKUPS: undefined } as never;
+    expect((await backup.assessBackupFreshness(noBucket, Date.now())).state).toBe('unconfigured');
+  });
+
+  it('alerts once when a backup goes missing, not on every tick', async () => {
+    await scheduler(env);
+    await scheduler(env);
+
+    const missing = (await auditActions()).filter((a) => a === 'backup_missing');
+    expect(missing).toHaveLength(1);
+  });
+
+  it('records the recovery, and does not re-alert afterwards', async () => {
+    await scheduler(env); // missing -> one alert
+    await seed();
+    await backup.writeBackup(env as never); // a fresh object now exists
+    await scheduler(env); // transition back to ok
+
+    const actions = await auditActions();
+    expect(actions.filter((a) => a === 'backup_missing')).toHaveLength(1);
+    expect(actions.filter((a) => a === 'backup_fresh_again')).toHaveLength(1);
+  });
+});
