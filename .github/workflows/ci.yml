@@ -379,6 +379,13 @@ jobs:
 
       - run: npm ci
 
+      # F-09 (S378): electron was in NO audit gate. That is how 23 moderate findings
+      # accumulated unnoticed until S341 cleared them, and nothing kept the tree clean
+      # afterwards. The exception wrapper is used because one build-time-only advisory (tar) has
+      # no in-range patched version — see scripts/audit-with-exceptions.sh.
+      - name: npm audit (high+, with documented exceptions)
+        run: ../scripts/audit-with-exceptions.sh
+
       # Coverage + gate: thresholds live in electron/jest.config.js.
       # Same script as `make test-coverage`, so local and CI agree.
       - run: npm run test:coverage
@@ -406,6 +413,12 @@ jobs:
           cache-dependency-path: serverless/package-lock.json
 
       - run: npm ci
+
+      # F-09 (S378): the Worker's dev toolchain (wrangler → miniflare) had a high advisory in a
+      # transitive ws, and no gate could see it. Same rule as the other components: a lockfile
+      # with a high/critical advisory fails the build.
+      - name: npm audit (high+)
+        run: npm audit --audit-level=high
 
       # Coverage + gate: thresholds live in serverless/vitest.config.js.
       # Same script as `make test-coverage`, so local and CI agree.

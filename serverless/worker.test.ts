@@ -1820,6 +1820,71 @@ describe('Serverless Worker', () => {
       return { resp: r, data: (await parseResponse(r) as any) };
     }
 
+    // F-05: before this, a login left no audit entry at all — neither success nor failure —
+    // so "who signed in, when, from where" was unanswerable after the 2026-11-30 rebuild.
+    async function auditEntries(env: unknown, token: string) {
+      const r = await worker.fetch(
+        makeRequest('GET', '/api/audit', undefined, { Authorization: `Bearer ${token}` }),
+        env,
+      );
+      expect(r.status).toBe(200);
+      return (await parseResponse(r)) as any[];
+    }
+
+    it('audits a successful login with the principal and the address', async () => {
+      await seedAdmin(env, 'auditok', 'password123');
+      const { resp } = await login(env, 'auditok', 'password123');
+      expect(resp.status).toBe(200);
+
+      const entry = (await auditEntries(env, env.ADMIN_TOKEN)).find(
+        (e) => e.action === 'admin_login_succeeded',
+      );
+      expect(entry).toBeTruthy();
+      expect(entry.admin_username).toBe('auditok');
+      expect(entry.detail).toContain('username=auditok');
+      expect(entry.detail).toContain('role=super-admin');
+    });
+
+    it('audits a wrong password with a reason, naming the account', async () => {
+      await seedAdmin(env, 'auditbad', 'password123');
+      const { resp } = await login(env, 'auditbad', 'wrong-password');
+      expect(resp.status).toBe(401);
+
+      const entry = (await auditEntries(env, env.ADMIN_TOKEN)).find(
+        (e) => e.action === 'admin_login_failed',
+      );
+      expect(entry).toBeTruthy();
+      expect(entry.detail).toContain('reason=bad_password');
+      expect(entry.detail).toContain('username=auditbad');
+    });
+
+    it('audits a login for a username that does not exist', async () => {
+      const { resp } = await login(env, 'nobody-here', 'password123');
+      expect(resp.status).toBe(401);
+
+      const entry = (await auditEntries(env, env.ADMIN_TOKEN)).find(
+        (e) => e.action === 'admin_login_failed',
+      );
+      expect(entry).toBeTruthy();
+      expect(entry.detail).toContain('reason=unknown_user');
+      expect(entry.detail).toContain('username=nobody-here');
+    });
+
+    it('audits a break-glass login, which has no admin record to attribute it to', async () => {
+      const r = await worker.fetch(
+        makeRequest('POST', '/api/auth/login', { token: env.ADMIN_TOKEN }),
+        env,
+      );
+      expect(r.status).toBe(200);
+
+      const entry = (await auditEntries(env, env.ADMIN_TOKEN)).find(
+        (e) => e.action === 'admin_login_break_glass',
+      );
+      expect(entry).toBeTruthy();
+      expect(entry.admin_username).toBe('break-glass');
+      expect(entry.detail).toContain('form=token');
+    });
+
     it('first admin created via setup becomes super-admin and gets a token', async () => {
       const data = await seedAdmin(env);
       expect(data.admin.role).toBe('super-admin');

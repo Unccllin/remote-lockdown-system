@@ -17,5 +17,8 @@
     "wrangler": "^4.162.0"
   },
   "license": "UNLICENSED",
-  "private": true
+  "private": true,
+  "overrides": {
+    "ws": "8.23.1"
+  }
 }

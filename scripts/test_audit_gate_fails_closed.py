@@ -133,3 +133,24 @@ if __name__ == "__main__":
     from script_test_runner import run
 
     raise SystemExit(run(__file__))
+
+
+# ---------------------------------------------------------------------------
+# Package-level exceptions (S378): only for "no patched version exists in range"
+# ---------------------------------------------------------------------------
+
+
+def test_a_package_level_exception_suppresses_any_advisory_for_that_package(
+    tmp_path: pathlib.Path,
+) -> None:
+    """tar: every 7.x is vulnerable and tar@8 is ESM-only, so no in-range fix exists."""
+    proc = _run(_vuln_payload(424242, "tar"), 1, tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "documented false positives" in proc.stdout
+
+
+def test_a_package_level_exception_is_scoped_to_that_package(tmp_path: pathlib.Path) -> None:
+    """The exemption must not become a blanket 'ignore source 424242'."""
+    proc = _run(_vuln_payload(424242, "some-other-package"), 1, tmp_path)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "REAL vulnerabilities found" in proc.stderr

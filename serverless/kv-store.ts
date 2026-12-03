@@ -1451,7 +1451,13 @@ export async function saveAuditIndex(env: Env, index: AuditIndexEntry[]): Promis
  * ADR-005: the hostname comes from this device's record — one get — instead of scanning the
  * fleet, which since ADR-003 was one index get plus one get per device on every mutation.
  */
-export async function addAuditEntry(env: Env, deviceId: string, action: string, detail: string): Promise<void> {
+export async function addAuditEntry(
+  env: Env,
+  deviceId: string,
+  action: string,
+  detail: string,
+  actor: string = 'admin',
+): Promise<void> {
   const device = await getDeviceRecord(env, deviceId);
   const entry: AuditEntry = {
     id: generateId(),
@@ -1460,7 +1466,10 @@ export async function addAuditEntry(env: Env, deviceId: string, action: string, 
     detail,
     created_at: new Date().toISOString(),
     hostname: device?.hostname || null,
-    admin_username: 'admin',
+    // Who did it. Every existing caller is an administrator, so that stays the default;
+    // a login must name the principal it just authenticated, and a break-glass login has
+    // no admin record at all — it is labelled 'break-glass' rather than borrowing a name.
+    admin_username: actor,
   };
   await env.LOCKDOWN_KV.put(auditKey(entry.id), JSON.stringify(entry));
   const index = await listAuditIndex(env);

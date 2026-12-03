@@ -1775,6 +1775,35 @@ async function handleGetAudit(request: Request, env: Env): Promise<Response> {
  * pre-multi-admin behavior working for bootstrap / recovery.
  */
 /**
+ * Detail strings are one line, and these pieces come from the request body.
+ * A newline in an audit detail turns one entry into two when someone greps it.
+ */
+function auditField(value: unknown, max = 64): string {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').slice(0, max);
+}
+
+/**
+ * Best-effort audit write for authentication events (F-05).
+ *
+ * A login must not fail because the audit store is unhappy: break-glass exists for the deployment
+ * where other things are already broken, and an audit table outage must not become a lockout. The
+ * trade is stated rather than implied — a KV failure during a login means the login is served and
+ * NOT audited, and the miss is logged where `wrangler tail` shows it.
+ */
+async function auditAuthEvent(
+  env: Env,
+  actor: string,
+  action: string,
+  detail: string,
+): Promise<void> {
+  try {
+    await addAuditEntry(env, '', action, detail, actor);
+  } catch (error) {
+    console.error(`[audit] could not record ${action}: ${String(error)}`);
+  }
+}
+
+/**
  * Break-glass login: a `{token}` equal to ADMIN_TOKEN, or a password equal to ADMIN_TOKEN for a
  * username that is NOT a registered admin (restricting the password form to unregistered names stops
  * a coincidental admin password from silently escalating to super-admin).
@@ -1804,6 +1833,14 @@ async function tryBreakGlassLogin(
   }
 
   await clearLoginFailures(env, payload.username, ip);
+  // F-05: a break-glass mint is the single most consequential login there is — it creates a
+  // super-admin out of a static secret — and until this line it left no trace anywhere.
+  await auditAuthEvent(
+    env,
+    'break-glass',
+    'admin_login_break_glass',
+    `ip=${auditField(ip)} form=${payload.token !== undefined ? 'token' : 'password'}`,
+  );
   const sa: Admin = {
     id: BREAK_GLASS_ADMIN_ID,
     username: 'admin',
@@ -1878,6 +1915,12 @@ async function handleAuthLogin(request: Request, env: Env): Promise<Response> {
   }
   if (!admin) {
     await recordLoginFailure(env, username, ip);
+    await auditAuthEvent(
+      env,
+      auditField(username) || 'unknown',
+      'admin_login_failed',
+      `username=${auditField(username)} ip=${auditField(ip)} reason=unknown_user`,
+    );
     return errorResponse('Invalid credentials. Check your username and password and try again.', 401);
   }
   // Verify with the admin's recorded iteration count; fall back to the
@@ -1886,10 +1929,25 @@ async function handleAuthLogin(request: Request, env: Env): Promise<Response> {
   // Constant-time compare — don't let timing leak match position.
   if (!timingSafeEqualStr(hash, admin.password_hash)) {
     await recordLoginFailure(env, username, ip);
+    await auditAuthEvent(
+      env,
+      auditField(admin.username),
+      'admin_login_failed',
+      `username=${auditField(admin.username)} ip=${auditField(ip)} reason=bad_password`,
+    );
     return errorResponse('Invalid credentials. Check your username and password and try again.', 401);
   }
 
   await clearLoginFailures(env, username, ip);
+  // F-05: a successful login was the one event the audit trail could not answer "who signed in,
+  // when, from where" for. The lockout 429s above are deliberately NOT audited: the counters
+  // already show them, and every request from a locked address would otherwise write an entry.
+  await auditAuthEvent(
+    env,
+    auditField(admin.username),
+    'admin_login_succeeded',
+    `username=${auditField(admin.username)} role=${admin.role} ip=${auditField(ip)}`,
+  );
   return jsonResponse({
     token: await signAdminToken(env, admin),
     user: { username: admin.username, role: admin.role },

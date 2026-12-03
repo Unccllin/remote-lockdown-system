@@ -40,6 +40,22 @@ set -euo pipefail
 KNOWN_FALSE_POSITIVES="1124282"
 
 # ---------------------------------------------------------------------------
+# Accepted-risk packages (S378). Use these only when NO patched version exists inside the range every
+# parent pins, and the package is not on the shipped code path. The whole package is exempted, so
+# every entry needs a removal condition — not just a reason.
+# ---------------------------------------------------------------------------
+# tar — electron-build tooling only (`electron-builder` → `tar@^7.5.7`, `node-gyp` → `tar@^7.5.4`).
+#   npm reports `tar <=8.0.1` as vulnerable (20 advisories), so every 7.x is affected. The patched
+#   releases are 8.0.2+, and `tar@8` is ESM-only (`"type": "module"`, node >=22) while electron-builder
+#   and node-gyp are CommonJS — a blanket override would fail at `require('tar')`, which is the same
+#   trap electron's glob override documents (a major jump that hangs the consumer, S341).
+#   Not shipped: `files`/`extraResources` carry the built app, never node_modules, and tar is only
+#   used to unpack archives during packaging.
+#   REMOVE when electron-builder (or node-gyp) depends on tar >=8.0.2; that is the condition under
+#   which this exemption stops being true.
+KNOWN_FALSE_POSITIVE_PACKAGES="tar"
+
+# ---------------------------------------------------------------------------
 # Run npm audit and parse the JSON output.
 # ---------------------------------------------------------------------------
 # `npm audit` exits 1 when it finds vulnerabilities, so its status is read but not trusted. What
@@ -60,6 +76,7 @@ PARSE_RC=0
 PARSED=$(printf '%s' "$AUDIT_JSON" | node -e '
 const fs = require("fs");
 const known = new Set(process.argv[1].split(/\s+/).filter(Boolean));
+const knownPkgs = new Set(process.argv[2].split(/\s+/).filter(Boolean));
 let data;
 try {
   data = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -82,6 +99,9 @@ const vulns = data.vulnerabilities;
 //  - advisory objects with a source in the known set, OR
 //  - string references to another package that is itself a false positive.
 const falsePositiveNames = new Set();
+for (const name of Object.keys(vulns)) {
+  if (knownPkgs.has(name)) falsePositiveNames.add(name);
+}
 let changed = true;
 while (changed) {
   changed = false;
@@ -108,7 +128,7 @@ if (Object.keys(real).length > 0) {
   console.log(JSON.stringify(real, null, 2));
   process.exit(3);
 }
-' "$KNOWN_FALSE_POSITIVES") || PARSE_RC=$?
+' "$KNOWN_FALSE_POSITIVES" "$KNOWN_FALSE_POSITIVE_PACKAGES") || PARSE_RC=$?
 
 case "$PARSE_RC" in
   0) : ;;

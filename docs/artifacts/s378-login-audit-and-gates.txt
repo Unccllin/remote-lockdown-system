@@ -1,0 +1,57 @@
+s378-login-audit-and-gates.txt — F-05 (login auditing, both backends) and F-09 (the two components
+with no audit gate)  ·  branch: sisyphus/improvements  date: 2026-12-03T10:40:35Z
+
+=== F-05 / worker: the four outcomes each write an entry ===
+        Tests  5 passed | 356 skipped (361)
+  actions: admin_login_succeeded · admin_login_failed (reason=bad_password|unknown_user) ·
+           admin_login_break_glass (actor 'break-glass')
+  lockout 429s are NOT audited (counters already show them; every locked request would write a row)
+
+=== F-05 / express: audit_log rows on success and both failure kinds ===
+  Tests:       13 passed, 13 total
+  the best-effort path, measured in the suite's own output:
+  {"level":40,"time":1796294439244,"pid":22981,"hostname":"unc-cllin","action":"admin_login_succeeded","err":"audit table is gone","msg":"login audit write failed — the login itself is unaffected"}
+
+=== teeth: the same tests against the PRE-FIX code (git HEAD) ===
+  server  : 3 failed, 10 passed (the three audit assertions; the 'audit failure does not
+            block login' test passes either way, because there was no audit write to fail)
+  worker  : 4 failed, 1 passed — every new test, because no entry was written at all
+
+=== F-09: what no gate could see ===
+  electron  BEFORE (git HEAD lockfile): cross-spawn 7.0.6 · critical GHSA-ghv9-86vm-4v8m
+                                        tar <=8.0.1 · high, 20 advisories
+  electron  AFTER : npm audit: 1 finding(s) — all are documented false positives (see scripts/audit-with-exceptions.sh)
+                    npm test: Tests:       42 passed, 42 total
+  serverless BEFORE: ws 8.21.0 (via wrangler → miniflare) · high GHSA-37g9-w4hg-h9qr
+  serverless AFTER : found 0 vulnerabilities
+                     resolved: ws@8.23.1 overridden
+                     npm test: Tests  597 passed (597)
+
+=== why electron's tar is an accepted risk, not an override ===
+  npm view tar@8.1.0 type  -> module
+  electron-builder → app-builder-lib → tar@^7.5.7, node-gyp → tar@^7.5.4 (both CommonJS)
+  every 7.x is inside the advisory range (<=8.0.1); the patched releases are ESM-only, so a
+  blanket override fails at require('tar') — the same trap as electron's glob override (S341).
+
+=== F-09 gates wired ===
+  ci.yml:84:      - name: npm audit (high+)
+  ci.yml:85:        run: npm audit --audit-level=high
+  ci.yml:189:      - name: npm audit (high+, with documented exceptions)
+  ci.yml:190:        run: ../scripts/audit-with-exceptions.sh
+  ci.yml:231:      - name: pip-audit
+  ci.yml:386:      - name: npm audit (high+, with documented exceptions)
+  ci.yml:387:        run: ../scripts/audit-with-exceptions.sh
+  ci.yml:420:      - name: npm audit (high+)
+  ci.yml:421:        run: npm audit --audit-level=high
+  release.yml:21:  # This job mirrors the gates in ci.yml + lint.yml: unit tests, npm audit,
+  release.yml:63:      - name: Server — npm audit (high+)
+  release.yml:64:        run: cd server && npm ci && npm audit --audit-level=high
+  release.yml:78:      - name: Dashboard — npm audit (with documented exceptions)
+  release.yml:120:      - name: Electron — npm audit (high+, with documented exceptions)
+  release.yml:130:      - name: Serverless — npm audit (high+)
+  release.yml:131:        run: cd serverless && npm audit --audit-level=high
+
+=== regression sweep around the change ===
+  server   : 922 tests / 57 suites, coverage 77.54/73.41/83.63/78.37 (floors 66/62/70/67)
+  serverless: tsc --noEmit exit 0
+  eslint   : server/src/routes/auth.js exit 0

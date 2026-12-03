@@ -114,12 +114,21 @@ jobs:
           cd server && npm ci
           cd ../electron && npm ci
 
+      # F-09 (S378): the same gate ci.yml now runs. A release that ships a lockfile with a
+      # high/critical advisory must not be cut, and release.yml's job is the last place a tag
+      # passes before binaries are published.
+      - name: Electron — npm audit (high+, with documented exceptions)
+        run: cd electron && ../scripts/audit-with-exceptions.sh
+
       - name: Electron — tests
         run: cd electron && npm test
 
       # --- Serverless worker tests ---
       - name: Serverless — install deps
         run: cd serverless && npm ci
+
+      - name: Serverless — npm audit (high+)
+        run: cd serverless && npm audit --audit-level=high
 
       - name: Serverless — tests
         run: cd serverless && npm test
