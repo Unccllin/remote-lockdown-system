@@ -69,8 +69,22 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-export PATH="/home/cllin/.local/node/bin:$PATH"
-command -v node >/dev/null || { fail "node not found"; exit 1; }
+# Node is not on PATH on every dev box: this repo grew up on a host that kept it in
+# ~/.local/node/bin, and that absolute path used to be exported here — another machine's home
+# directory, silently wrong wherever node is not. Look in the usual per-user locations instead.
+if ! command -v node >/dev/null 2>&1; then
+  for d in "$HOME/.local/node/bin" "$HOME"/.nvm/versions/node/*/bin; do
+    if [ -x "$d/node" ]; then
+      PATH="$d:$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+command -v node >/dev/null || {
+  fail "node not found on PATH (also looked in \$HOME/.local/node/bin and \$HOME/.nvm/versions/node/*/bin)"
+  exit 1
+}
 [ -f serverless/wrangler.toml ] || { fail "serverless/wrangler.toml missing"; exit 1; }
 
 WORK="$(mktemp -d)"

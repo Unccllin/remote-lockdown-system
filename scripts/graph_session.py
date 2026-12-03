@@ -629,19 +629,31 @@ def close_session(
     # Auto-run memory consolidate/decay based on raw session count.
     # This enforces the "every 5 sessions consolidate, every 10 sessions
     # decay" cadence that was previously only a manual recommendation.
-    _maybe_auto_consolidate_decay()
+    _maybe_auto_consolidate_decay(trace_path)
 
     return True
 
 
-def _maybe_auto_consolidate_decay() -> None:
+def _maybe_auto_consolidate_decay(trace_path: Path | None = None) -> None:
     """Check raw session count and run consolidate/decay if thresholds are met.
 
     Consolidate every 5 new raw captures, decay every 10.
     Runs memory.py as a subprocess to avoid import coupling.
+
+    S378: the memory store belongs to THIS checkout, and `close_session` can be handed a trace in
+    another tree — which is exactly what `scripts/test_graph_session.py` does, seven times per run.
+    Reading the real `.devin/memory/raw` and then running the real `memory.py` rewrote 32 tracked
+    paths (index.md, .consolidated, new consolidated/m-*.md) as a side effect of a test run; a
+    `git add -A` afterwards would have committed them, which is how `.beliefs.lock` got committed
+    once already. A foreign trace therefore gets no memory work at all.
     """
-    memory_script = Path(__file__).parent / "memory.py"
-    raw_dir = Path(__file__).parent.parent / ".devin" / "memory" / "raw"
+    repo_root = Path(__file__).resolve().parent.parent
+    real_trace = (repo_root / ".devin" / "graph" / "trace.md").resolve()
+    if trace_path is not None and Path(trace_path).resolve() != real_trace:
+        return
+
+    memory_script = repo_root / "scripts" / "memory.py"
+    raw_dir = repo_root / ".devin" / "memory" / "raw"
     if not memory_script.exists() or not raw_dir.exists():
         return
 

@@ -1,0 +1,52 @@
+s378-hygiene.txt — F-22 (a suite rewrote tracked state) and F-23 (a foreign home in the gate)
+branch: sisyphus/improvements  date: 2026-12-03T10:25:41Z
+
+=== 1. which suite dirties .devin/memory (bisected over all scripts/test_*.py) ===
+  for each suite: run it, then 'git status --porcelain -- .devin/memory'
+  RESULT: only scripts/test_graph_session.py — 32 paths (index.md, .consolidated,
+          consolidated/m-1646.md … m-1675.md). The other 22 suites leave it clean.
+
+=== 2. why: close_session ran the REAL memory jobs for a TEMP trace ===
+  raw captures in .devin/memory/raw: 350 (a multiple of 5 and 10)
+  _maybe_auto_consolidate_decay() read the real raw dir and shelled out to the real memory.py
+  regardless of which trace close_session was given.
+
+=== 3. reproduction on the pre-fix code (git HEAD's graph_session.py) ===
+  [memory] 350 raw sessions — running consolidate...
+  [memory] consolidate completed
+  [memory] 350 raw sessions — running decay...
+  [memory] decay completed
+    ✓ close_session succeeds on a foreign trace
+    ✗ the real memory store is byte- and mtime-identical 2028 files before, 2028 after; changed: []
+  2 failed, 13 passed in 1.28s
+  tracked paths dirtied by that run: 32
+  (restored: dirty paths now 0)
+
+=== 4. after the fix ===
+  guard: a trace that is not this checkout's trace gets no memory work at all.
+  ...............                                                          [100%]
+  15 passed in 0.12s
+  tracked paths dirtied: 0
+
+=== 5. a second, quieter defect in the same file: two tests never ran ===
+  the file called sys.exit() from its runner block in the middle of the module, so the tests
+  defined after that block were collected by pytest and never run by `make test-scripts`
+  (which executes the file directly): 11 discovered vs 13 collected.
+  the runner now sits at the end of the file; discovery finds every test on both paths:
+    direct: 15 tests discovered 43 passed, 0 failed
+    pytest: 15 passed in 0.13s
+  the zero-discovery guard is kept (test_gate_guards.py asserts its NO TESTS DISCOVERED line):
+    4 passed in 0.02s
+
+=== 6. F-23: the foreign home directory is gone, and the fallback works ===
+  grep -c cllin scripts/verify-worker.sh -> 0
+  with node removed from PATH:
+    node not on PATH
+    fallback found: /home/unctom/.nvm/versions/node/v26.14.0/bin/node
+
+=== 7. syntax and lint ===
+  bash -n scripts/verify-worker.sh: OK
+  2 files already formatted
+  ruff check: 1 PRE-EXISTING finding in scripts/graph_session.py:534 (UP017 timezone.utc,
+  present in git HEAD and outside this change) — left alone per the repo's 'fix only what
+  you touch' rule; scripts/ is not a ruff gate (agent/ is).

@@ -8,7 +8,9 @@ artifact and rotates old trace.md sessions to archives.
 Run: python3 scripts/test_graph_session.py
 """
 
+import contextlib
 import importlib
+import io
 import sys
 import tempfile
 import textwrap
@@ -26,6 +28,7 @@ sys.path.insert(0, str(_SCRIPTS_DIR))
 # Deliberately after the sys.path insert above: graph_session lives in this directory.
 from graph_session import (
     _MAX_LINES,
+    _maybe_auto_consolidate_decay,
     archive_trace,
     close_session,
     extract_latest_session,
@@ -471,38 +474,12 @@ def test_generate_current_state_missing_trace():
     check("generate_current_state returns 1 on missing trace", result == 1)
 
 
-if __name__ == "__main__":
-    # Auto-discover the test functions. The previous form was a hand-maintained
-    # call list, so a newly added test was silently skipped — a suite that reports
-    # all-green while not running everything is worse than no suite. (Same class
-    # of bug as scripts/test_memory.py, which had no runner at all.)
-    _tests = [
-        (name, fn)
-        for name, fn in sorted(globals().items())
-        if name.startswith("test_") and callable(fn)
-    ]
-    print("=== test_graph_session.py ===")
-    print(f"    {len(_tests)} tests discovered")
-    if not _tests:
-        # S319: discovery going quiet is indistinguishable from a clean run when the only
-        # exit condition is `_failed == 0`. A suite that runs nothing has not passed; it has
-        # not run. This is the same failure family as the missing-__main__ holes.
-        print("  NO TESTS DISCOVERED — discovery is broken; refusing to report success")
-        sys.exit(1)
-    print()
-    for _name, _fn in _tests:
-        _fn()
-    print()
-    print(f"  {_passed} passed, {_failed} failed")
-    sys.exit(0 if _failed == 0 else 1)
-
-
 # ---------------------------------------------------------------------------
 # S264: a path that cannot be hardware-verified must not read as pending work
 # ---------------------------------------------------------------------------
 
 
-def test_a_path_with_a_verification_ceiling_is_not_reported_as_pending(tmp_path):
+def test_a_path_with_a_verification_ceiling_is_not_reported_as_pending():
     """A ceiling is a decision; the generated convergence text must say so.
 
     Before S264 the generator pooled every non-hardware path into one list headed "still need
@@ -564,3 +541,114 @@ def test_all_by_design_paths_are_not_claimed_as_hardware_verified():
     assert contradictory == [], (
         f"paths claiming both a ceiling and hardware verification: {contradictory}"
     )
+
+
+# ---------------------------------------------------------------------------
+# S378: a session closed against another tree must not rewrite this checkout's memory store
+# ---------------------------------------------------------------------------
+
+
+def _memory_store_snapshot() -> list[tuple[str, int, int]]:
+    """Every file under .devin/memory with size and mtime — the "nothing was rewritten" proof."""
+    root = Path(__file__).resolve().parent.parent / ".devin" / "memory"
+    if not root.exists():
+        return []
+    return sorted(
+        (str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns)
+        for p in root.rglob("*")
+        if p.is_file()
+    )
+
+
+def test_auto_consolidate_refuses_a_foreign_trace():
+    """A trace under a temp tree must not trigger consolidate/decay on the real store.
+
+    The failure this pins: `close_session` was called six times per suite run with temp paths,
+    read the REAL `.devin/memory/raw` (350 captures — a multiple of 5 and 10), and ran the real
+    `memory.py`, rewriting 32 tracked paths. A `git add -A` after a test run would have committed
+    them, which is how `.devin/brain/.beliefs.lock` got committed once already.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        raw = tmp / ".devin" / "memory" / "raw"
+        raw.mkdir(parents=True)
+        for i in range(5):
+            (raw / f"sess-{i:03d}.md").write_text("x", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            _maybe_auto_consolidate_decay(tmp / ".devin" / "graph" / "trace.md")
+        output = buf.getvalue()
+    check(
+        "a foreign trace triggers no consolidate/decay",
+        "[memory]" not in output,
+        output,
+    )
+
+
+def test_close_session_leaves_the_real_memory_store_untouched():
+    """The regression itself: six close_session calls per run left tracked files modified."""
+    before = _memory_store_snapshot()
+    _tmp, trace_path, graph_spec_path, current_state_path, _ = _make_test_env()
+    block = textwrap.dedent("""\
+    ## Session: 2026-08-04 — Memory isolation
+
+    ### RULE-ZERO — Understanding logged before code changes
+    - **Read**: `scripts/graph_session.py` — the memory hook
+    - **Finding**: a temp trace still ran the real store's jobs.
+
+    ### Fog cleared
+- Nothing.
+
+    ### Fog remaining
+- Nothing.
+
+    ### Debt items closed
+None.
+
+    ### Debt items still open
+None.
+
+    ### Blockers
+- None.
+
+    ### Next session opening
+Continue.
+    """)
+    check(
+        "close_session succeeds on a foreign trace",
+        close_session(block, trace_path, current_state_path, graph_spec_path),
+    )
+    after = _memory_store_snapshot()
+    check(
+        "the real memory store is byte- and mtime-identical",
+        before == after,
+        f"{len(before)} files before, {len(after)} after; "
+        f"changed: {sorted({p for p, *_ in before} ^ {p for p, *_ in after})[:5]}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Runner — must stay at the END of this file
+# ---------------------------------------------------------------------------
+# S378: this block used to sit in the middle and call sys.exit(), so every test defined after it
+# was collected by pytest and never run by `make test-scripts` (which executes the file directly):
+# 11 discovered versus 13 collected. The discovery is kept hand-rolled rather than delegating to
+# script_test_runner because test_gate_guards.py asserts the NO TESTS DISCOVERED line below — a
+# suite that runs nothing must not be able to report success, whatever runner it uses.
+if __name__ == "__main__":
+    _tests = [
+        (name, fn)
+        for name, fn in sorted(globals().items())
+        if name.startswith("test_") and callable(fn)
+    ]
+    print("=== test_graph_session.py ===")
+    print(f"    {len(_tests)} tests discovered")
+    if not _tests:
+        print("  NO TESTS DISCOVERED — discovery is broken; refusing to report success")
+        sys.exit(1)
+    print()
+    for _name, _fn in _tests:
+        _fn()
+    print()
+    print(f"  {_passed} passed, {_failed} failed")
+    sys.exit(0 if _failed == 0 else 1)
