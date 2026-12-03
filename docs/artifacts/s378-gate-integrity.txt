@@ -50,3 +50,32 @@ host: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64  date: 2026-12-03T09:54:12Z
 
 === 7. script-suite sweep (all scripts/test_*.py, one file at a time) ===
   all 23 suites passed
+
+=== 8. end-to-end, after the compatibility-date pin was fixed (same session) ===
+The first attempt could not reach the remote-state check at all: `wrangler dev` refused to start.
+
+  service core:user:lockdown-serverless: This Worker requires compatibility date "2026-11-25",
+  but the newest date supported by this server binary is "2026-11-20".
+  (wrangler@4.162.0 -> workerd@1.20261113.1; compatibility_date was set in 4a725ca)
+
+So `make verify-worker` has been unable to pass since the commit that added the live-state check,
+and no workflow runs it (F-03). Fixed by `wrangler@^4.170.0` (workerd@1.20261129.1).
+
+  $ ./scripts/verify-worker.sh
+  ...
+  [PASS] KV namespace 38b15b23bf2048ee845457e8f522d2b9 exists in account eb7daee7153944d8aa34aac1c3f6d5f3
+  [PASS] D1 lockdown (133c4620-78e5-4339-9afb-e667f841092f) exists with 7 user tables
+  [PASS] the deployed Worker lockdown-serverless has 1 cron schedule(s)
+  [OK]   remote state matches wrangler.toml
+  [OK]   worker verification PASSED — the bundle builds, every checked route answers, and the
+         deployed state matches wrangler.toml
+  DEFAULT EXIT=0
+
+  $ ./scripts/verify-worker.sh --allow-unverified-remote-state
+  FLAG EXIT=0   (wrangler is authenticated on this machine, so the verified path ran here too;
+                 the flag's differentiated behaviour — "unverified is not a pass" — is covered by
+                 the exit-code table in scripts/test_remote_state_verdict.py, where exit 2 fails.)
+
+Correction to an earlier assumption in this session: this host DOES have a wrangler OAuth token, so
+the remote-state check is exercising production rather than skipping. That makes F-03 (no workflow
+runs it) the remaining gap, not "the check cannot run".
