@@ -1,0 +1,145 @@
+# S377 — the S376 amendments, and what each one was verified by
+
+Requested: "use sisyphus to make amendments". This records the three amendments S376 identified, the
+command that proves each, and the one mistake this session made and corrected.
+
+## Amendment 1 — the repo now tells the truth about production
+
+`serverless/wrangler.toml` named a KV namespace and a D1 database that were destroyed on
+2026-11-30T14:40Z, and a compatibility pair (`2024-01-01` / `nodejs_compat_v2`) that production never
+ran. Changed to the live values, with the reasoning left in comments so the next reader sees *why*
+rather than re-deriving it:
+
+| Field | Was | Now (measured 2026-12-03) |
+|---|---|---|
+| `compatibility_date` | `2024-01-01` | `2026-11-25` |
+| `compatibility_flags` | `["nodejs_compat_v2"]` | `["nodejs_compat"]` |
+| `[[kv_namespaces]] id` | `84b24c0c1b9e4896b6c6fa41548ac636` | `38b15b23bf2048ee845457e8f522d2b9` |
+| `[[d1_databases]] database_id` | `979c503f-4f95-464e-845f-dae56ba0520b` | `133c4620-78e5-4339-9afb-e667f841092f` |
+
+Proof the file and the account now agree — the dry-run printed the *new* id, where before it printed
+the dead one and exited 0:
+
+```
+$ cd serverless && npx wrangler deploy --dry-run
+Total Upload: 240.19 KiB / gzip: 50.80 KiB
+env.LOCKDOWN_KV (38b15b23bf2048ee845457e8f522d2b9)      KV Namespace
+env.DB (lockdown)                                       D1 Database
+```
+
+Proof the dead ids are gone as *instructions* (they remain only as explanatory history, so a future
+grep finds the reason instead of a mystery):
+
+```
+$ grep -rn '^id = "84b24c0c\|^database_id = "979c503f' serverless/     -> no match
+$ grep -rn 'NS=84b24c0c' docs/                                          -> no match
+```
+
+Docs corrected:
+
+- `docs/SERVERLESS-DEPLOY.md` — the reset procedure now uses the live namespace id, says the value is
+  live state rather than a constant, tells the operator to check with `wrangler kv namespace list`
+  first, and warns that a dead id either fails with `10013` or (without `--remote`) writes to local
+  Miniflare and exits 0. The rollback table's "`wrangler delete` — the KV namespace and both buckets
+  are separate and survive it" row now records that they did **not** survive here.
+- `docs/SERVERLESS-D1-CUTOVER.md` — the "Schema … **Applied** 2026-11-26 … 6 tables" row was false and
+  is now marked NOT APPLIED on the live database, with the measured `num_tables: 0` and the
+  re-creation timestamp; the stage-0 block is kept as history and annotated with the S376
+  re-measurement and the consequence (both INSERT paths throw).
+
+## Amendment 2 — the gate that could not see remote state now can
+
+`scripts/verify-worker.sh` combined `wrangler deploy --dry-run` (does not resolve KV/D1 ids) with
+`wrangler dev` (local Miniflare KV). Neither can notice that production was replaced, which is how the
+2026-11-30 re-creation stayed invisible for three days.
+
+Added `scripts/worker-remote-state.sh`, and `verify-worker.sh` calls it:
+
+1. the KV namespace id in `wrangler.toml` exists in this account (else `10013` at runtime);
+2. the D1 database exists **and has user tables**, counted from `sqlite_master`;
+3. the deployed Worker has at least one cron trigger (via the API — no wrangler subcommand exposes
+   schedules).
+
+Exit codes: `0` all pass · `1` a named FAIL · `2` loud SKIP when wrangler is unauthenticated, so an
+unverified binding is never reported as a pass.
+
+**It was proven to have teeth before it was allowed to pass.** Run against the live account *before*
+Amendment 3:
+
+```
+[PASS] KV namespace 38b15b23… exists in account eb7daee7…
+[FAIL] D1 lockdown (133c4620…) exists but has 0 tables — apply serverless/d1/schema.sql --remote …
+[FAIL] the deployed Worker lockdown-serverless has NO cron trigger — no retention, no alerts, no backups …
+exit=1
+```
+
+Offline self-test (no network, deterministic fixtures) so the parsers are testable on a host with no
+credentials:
+
+```
+$ ./scripts/worker-remote-state.sh --selftest
+[PASS] kv namespace list parser · d1 row parser (found/absent) · schedules parser (1/empty)
+       · table count parser (7/0)
+```
+
+## Amendment 3 — production repaired (safe, verified by reading back)
+
+```
+$ npx wrangler d1 execute lockdown --remote --file=d1/schema.sql
+    -> num_tables: 7
+$ npx wrangler triggers deploy
+    -> Deployed lockdown-serverless triggers (4.14 sec) · schedule: 0 * * * *
+```
+
+Read back from Cloudflare rather than from the exit code:
+
+```
+GET /accounts/…/workers/scripts/lockdown-serverless/schedules
+    -> schedules: [{"cron":"0 * * * *","created_on":"2026-12-03T07:18:03.010415Z"}]
+SELECT name FROM sqlite_master WHERE type='table'
+    -> admins, audit, commands, devices, enrollment_claims, locations, nonces
+```
+
+Then the gate itself, after the repair:
+
+```
+[PASS] KV namespace 38b15b23… exists
+[PASS] D1 lockdown (133c4620…) exists with 7 user tables
+[PASS] the deployed Worker lockdown-serverless has 1 cron schedule(s)
+remote state matches wrangler.toml          (exit 0)
+```
+
+`triggers deploy` was chosen deliberately over `wrangler deploy`: it updates routes/cron only and does
+**not** replace the deployed code, so production keeps running the version it has. Redeploying HEAD
+would have changed code that this host cannot test (no `dashboard/node_modules`, no `agent/.venv`, no
+pytest) — an avoidable risk while diagnosing.
+
+## Mistake this session made, and fixed
+
+The first version of check 2 read `num_tables` from `wrangler d1 list --json`. It kept reporting
+`0` **after** the schema had been applied and a direct query showed 7 tables, so the new gate failed a
+repaired deployment. The listing field is not authoritative. The check now counts tables with
+`select count(*) from sqlite_master where type='table' and name not like 'sqlite_%' …`, which is the
+same query that proved the repair. Recorded as belief B-216 so the next session does not repeat it.
+
+## Deliberately NOT done (needs a secret, hardware, or a test runner this host lacks)
+
+- **The `uncletom` password** — requires a password value. The command is prepared in
+  `docs/SERVERLESS-DEPLOY.md` (live `NS`); it must be run by the owner, or the value supplied out of
+  band. No credential was invented or printed here.
+- **Field-device re-enrolment** — requires the devices. Note they can now enrol again: the
+  `enrollment_claims` table exists and the cron is running.
+- **Login auditing** (`addAuditEntry` on `/api/auth/login`, absent in both backends) — a code change to
+  `serverless/worker.ts` and `server/src/routes/auth.js`, which cannot be run on this host. Documented
+  as follow-up rather than shipped unverified.
+
+## Verification summary
+
+| Amendment | Proved by |
+|---|---|
+| wrangler.toml ids/compat | `deploy --dry-run` prints the live ids; anchored grep finds no dead-id assignment |
+| docs corrected | grep for the dead id as an instruction returns nothing; sections annotated with measurement dates |
+| remote-state gate exists and has teeth | live run FAILED by name on both real faults, then PASSED after repair; `--selftest` green offline |
+| D1 schema | `sqlite_master` lists 7 tables; `d1 execute` reported `num_tables: 7` |
+| cron restored | schedules endpoint returns one `0 * * * *` entry with a 2026-12-03 creation time |
+| gate wired into verify-worker.sh | `verify-worker.sh` runs the check and maps 0/1/2 to pass/FAIL/loud-skip |

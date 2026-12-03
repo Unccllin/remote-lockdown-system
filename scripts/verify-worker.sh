@@ -198,6 +198,23 @@ case "$CODE" in
 esac
 
 echo
+info "remote state: does the account still have the resources wrangler.toml names?"
+# S376: neither step above can see this. `deploy --dry-run` does not resolve a KV or D1 id against
+# the account (measured: it exits 0 while naming a namespace that had been deleted days earlier),
+# and `wrangler dev` reads a LOCAL Miniflare KV. So the deployment could be re-created underneath
+# this repo and every gate stays green — which is exactly what happened on 2026-11-30.
+if [ -x "$REPO/scripts/worker-remote-state.sh" ]; then
+  "$REPO/scripts/worker-remote-state.sh"
+  case $? in
+    0) ok "remote state matches wrangler.toml" ;;
+    2) info "remote state check SKIPPED — wrangler is not authenticated, so the bindings were NOT verified (this is not a pass)" ;;
+    *) fail "remote state does NOT match wrangler.toml (named failures above) — a deploy from this checkout would diverge from production" ;;
+  esac
+else
+  info "scripts/worker-remote-state.sh not found — remote state NOT verified"
+fi
+
+echo
 if [ "$FAILED" = "0" ]; then
   ok "worker verification PASSED — the bundle builds and every checked route answers"
   ok "publishing is the one step left, and it needs your \`wrangler login\`:"

@@ -1,0 +1,143 @@
+{
+  "artifact": "S376 — wrangler tail lockdown-serverless --format json, capture window 06:17:09Z-06:39:32Z (22 min; the tail process was bounded by timeout and its final state was exit 124, which is the timeout firing, not a capture failure), distilled",
+  "captured_at_utc": "2026-12-03T06:55:38.598Z",
+  "note": "Only request-shape fields are kept. x-agent-key, x-signature, x-nonce and all TLS fields are dropped; wrangler already redacted x-agent-key in the raw stream. The live KV login_fail counters and key list drift after this capture (TTL 900 s on the counters; keys added/removed by later probes), so re-read them rather than expecting these values.",
+  "events": [
+    {
+      "ts": "2026-12-03T06:17:09.673Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:17:21.932Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "41.90.103.203",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "Safaricom Limited",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:17:42.984Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:18:16.367Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:37:18.417Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:37:51.989Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:38:25.572Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:38:59.146Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    },
+    {
+      "ts": "2026-12-03T06:39:32.941Z",
+      "url": "https://lockdown-serverless.mainacollins196.workers.dev/api/agent/checkin",
+      "method": "POST",
+      "ip": "197.248.20.135",
+      "country": "KE",
+      "city": "Nairobi",
+      "asn": "For Safaricom KENYA Enterprise Business Unit",
+      "ua": "python-requests/2.34.2",
+      "status": 401,
+      "outcome": "ok",
+      "scriptVersion": "61c0e1bf-03e4-43f0-9e37-4eeeddce8a0d",
+      "exceptions": 0
+    }
+  ],
+  "summary": {
+    "total": 9,
+    "agent_checkins": 9,
+    "auth_login": 0,
+    "all_401": true,
+    "distinct_ips": [
+      "197.248.20.135",
+      "41.90.103.203"
+    ]
+  }
+}

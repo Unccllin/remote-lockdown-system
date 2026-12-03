@@ -1,0 +1,252 @@
+# S376 — "nobody can log in" is a destroyed deployment, not a broken login
+
+Asked: "go through the system and report back … since no one can log into the system there are no
+admin logs". Read-only investigation with owner-granted Cloudflare access (`npx wrangler login`,
+device flow, account eb7daee7153944d8aa34aac1c3f6d5f3). **No production state was changed**: every
+Cloudflare command below is a read (`whoami`, `kv namespace list`, `kv key list`, `kv key get
+--remote`, `secret list`, `deployments list`, `versions view`, `d1 list`, `r2 bucket list`,
+`tail`, `deploy --dry-run`). Two POSTs were sent to `/api/auth/login` with deliberately wrong
+credentials; those are the only writes, they touch nothing but the `login_fail:*` rate-limit counters
+(TTL 900 s), and their values are named below. No secret, admin record, D1 table or deployment was
+touched. Note that those counters and the KV key list drift over time (the TTL expires them and later
+probes add keys), so re-read them; the captured values describe the measurement moment, not now.
+
+## 1. The login surface answers correctly (measured)
+
+Worker: `https://lockdown-serverless.mainacollins196.workers.dev`
+
+| Probe (browser-shaped: `Origin: http://localhost:3000`) | HTTP | body |
+|---|---|---|
+| `POST /api/auth/login` unknown user + wrong password | **401** | `{"error":"Invalid credentials. Check your username and password and try again."}` |
+| `POST /api/auth/login` `uncletom` + wrong password | **401** | same (0.92 s ⇒ PBKDF2 ran; no 1101 crash) |
+| `POST /api/api/auth/login` (double `/api` suffix) | **404** | `{"error":"Not found"}` |
+| `POST /auth/login` (missing suffix) | **404** | `{"error":"Not found"}` |
+| `POST /api/auth/login` malformed JSON | **400** | `{"error":"Invalid JSON body"}` |
+| `POST /api/auth/login` missing password | **400** | `{"error":"username and password required"}` |
+| `GET /api/auth/login` | **404** | `{"error":"Not found"}` |
+| `OPTIONS /api/auth/login` (preflight) | **200** | `access-control-allow-origin: *`, headers include `Content-Type, Authorization` |
+| `GET /api/health` | **200** | `{"status":"ok",…,"serverless":true,"mutation_queue":{…}}` |
+| `GET /api/setup/status` | **200** | `{"setupComplete":true,"needsSetup":false,"admins":1}` |
+| `GET /` | **404** | `{"error":"Not found"}` (the Worker does not serve the dashboard) |
+
+Conclusion for the *code path*: the endpoint is alive, CORS is not blocking, a missing session secret
+would answer **503** (not 401), and a 210k-iteration legacy record would answer **500** (not 401).
+None of those is what the deployment is doing.
+
+No lockout was active at the time of measurement:
+
+```
+login_fail:user:uncletom          {"count":1,"locked_until":0}     ← the 1 is this session's probe
+login_fail:ip:41.90.172.60        {"count":3,"locked_until":0}     ← 2 probes, one bump each per path
+login_fail:user:zz-probe-nonexistent
+```
+
+(`recordLoginFailure` bumps the IP key twice for an unregistered username: once in
+`tryBreakGlassLogin`, once in the `!admin` branch. 2 probes ⇒ 3 IP counts.)
+
+## 2. The live admin record is structurally valid — the credential is simply not known
+
+`LOCKDOWN_KV` (live) key `admins`, one record:
+
+```
+id                 "7949fab86"            (9 hex chars)
+username           "uncletom"             (clean ASCII: 117,110,99,108,101,116,111,109)
+role               "super-admin"
+pbkdf2_iterations  100000
+salt               16 bytes (base64, 24 chars)
+password_hash      32 bytes (base64, 44 chars)
+created_at         "2026-12-01T11:53:36.691786Z"
+extra keys         none
+```
+
+`generateId()` (serverless/http.ts) returns **32** hex chars, and `makeAdmin()` always records
+`pbkdf2_iterations: 100000` and a `created_at` from `new Date().toISOString()` (millisecond
+precision, `Z`). This record has a 9-char id and a microsecond-precision timestamp, so **it was not
+written by this repository's code** — it was written out of band (hand-built JSON via
+`wrangler kv key put`, or a tool outside this repo).
+
+Offline candidate test (no network, no lockout): PBKDF2-SHA256 over the record's own salt and
+iteration count, comparing to the stored hash. **300 variants / 60 candidates, no match** — the
+candidates were repo-derived and conventional (`uncletom`, `admin`, `password123`, `Password123!`,
+`changeme`, `supersecret1`, `test-admin-token`, `P@ssw0rd`, `DeviceLock`, `mainacollins196`, …) each
+also tried with a trailing `\n`, `\r\n`, and leading/trailing spaces. So the password is **not**
+derivable from the repository or its fixtures; it is held by whoever wrote the record, and that
+identity is not recorded anywhere.
+
+## 3. The deployment was re-created out of band on 2026-11-30T14:40Z
+
+```
+wrangler deployments list  → 6 entries, ALL 2026-11-30T14:40:59Z … 14:41:56Z
+                              oldest 71dc4bc2-… (Source: Upload), then 6 × Secret Change
+wrangler versions view 61c0e1bf-…
+    Created 2026-11-30T14:41:56Z · Handlers: scheduled, fetch
+    Compatibility Date 2026-11-25 · Flags nodejs_compat
+    Secrets: ADMIN_TOKEN, BACKUP_ENCRYPT_KEY, JWT_SECRET, PBL_POLICY_SIGNING_KEY, PBL_SIGNING_KEY
+    env.LOCKDOWN_KV  38b15b23bf2048ee845457e8f522d2b9     KV Namespace
+    env.DB           133c4620-78e5-4339-9afb-e667f841092f  D1 Database
+    env.BINARIES     lockdown-binaries                     R2 Bucket
+    env.BACKUPS      lockdown-backups                      R2 Bucket
+```
+
+`wrangler d1 list` → one database `lockdown`, uuid `133c4620-…`, **created 2026-11-30T14:40:28Z,
+`num_tables: 0`**.
+
+The repository's records describe the *previous* deployment, every resource of which is gone:
+
+| Resource | repo says | live account | error |
+|---|---|---|---|
+| KV namespace | `84b24c0c1b9e4896b6c6fa41548ac636` (`serverless/wrangler.toml:11`) | `38b15b23…` (only namespace) | `10013 namespace not found` |
+| D1 database | `979c503f-4f95-464e-845f-dae56ba0520b` (`wrangler.toml:54`) | `133c4620…` | `7404 database could not be found` |
+| compat date/flags | `2024-01-01` / `nodejs_compat_v2` | `2026-11-25` / `nodejs_compat` | — |
+| admin `uncletom` | created 2026-10-02, password reset + login round-trip verified (S374) | created **2026-12-01T11:53:36Z** by an unknown writer | — |
+| deploys | `a89df719…`, `c8131ebf…` (S375) | absent — history starts 14:40:59Z | — |
+
+Timeline: last repo commit `2026-11-30T12:36Z`; rebuild `14:40Z`; admin record `2026-12-01T11:53Z`.
+Nearest matching trace entry ends at S375 (2026-11-30), so the rebuild is **not recorded anywhere in
+`.devin/`**.
+
+## 4. The rebuild lost three things beyond the admin
+
+### 4a. The cron trigger
+```
+GET /accounts/{acct}/workers/scripts/lockdown-serverless/schedules → {"success":true,"schedules":[]}
+```
+`wrangler.toml` declares `crons = ["0 * * * *"]`. The live Worker has **none**. Consequences: no
+hourly retention, no nonce/enrollment-claim purge, no stale-device `alert_tick`, and **no 03:00 UTC
+backup**. Probes for `backups/{2026-11-29,11-30,12-01,12-02}T03-00-00-000Z.rmlb` all returned
+ABSENT, which is consistent with the writer never running.
+
+### 4b. The D1 schema
+`num_tables: 0`, while `env.DB` is bound. `rememberNonce()` does
+`INSERT INTO nonces … ON CONFLICT DO NOTHING` whenever `env.DB` exists, and
+`claimEnrollmentToken()` does the same against `enrollment_claims`. Both therefore throw against this
+deployment. `d1/schema.sql` was never applied.
+
+### 4c. The fleet and the audit log
+The live namespace holds exactly 10 keys:
+
+```
+admins · agent_release · binary:agent · binary:installer · binary:update-key
+login_fail:ip:41.90.172.60 · login_fail:user:uncletom · login_fail:user:zz-probe-nonexistent
+script:deploy · script:quick · script:reenroll
+```
+
+No `devices`. No `audit:*`, no `audit_index`, no legacy `audit_log`. The audit store lives in KV
+(`kv-store.ts`: `AUDIT_KEY_PREFIX = 'audit:'`, `AUDIT_INDEX_KEY = 'audit_index'`), so **"there are no
+admin logs" is literally true**.
+
+Independently of the wipe: **authentication is never audited**. `handleAuthLogin` in
+`serverless/worker.ts` contains no `addAuditEntry` call, and neither does `server/src/routes/auth.js`.
+Only `admin_created` / `admin_role_changed` / `admin_deleted` (and device actions) are audited. A
+successful or failed login leaves no trace on either backend, so this symptom would persist after
+the login is fixed.
+
+### 4d. Consequence measured live: the field fleet is orphaned
+`wrangler tail lockdown-serverless --format json`, capture window 06:17:09Z–06:39:32Z, **9 events**:
+
+```
+first 2026-12-03T06:17:09.673Z   last 2026-12-03T06:39:32.941Z
+9 × POST /api/agent/checkin  →  ALL 401
+   197.248.20.135  8 events  Nairobi KE (Safaricom Enterprise Business Unit, AS37061)
+   41.90.103.203   1 event   Nairobi KE
+0 × /api/auth/login · exceptions: 0 · outcome: ok · scriptVersion 61c0e1bf…
+```
+
+Raw capture distilled to `docs/artifacts/s376-worker-tail-agent-checkins.json` (request-shape fields
+only; `x-agent-key`, `x-signature`, `x-nonce` and all TLS/edge fields dropped, so the claim is
+re-checkable without carrying a device credential).
+
+Two distinct field IPs are retrying and being refused because there is no device record to match.
+They cannot self-heal: enrolment also depends on the missing D1 table.
+
+## 5. Why every gate stayed green
+
+`scripts/verify-worker.sh` (what `make verify-worker` runs) does two things:
+
+1. `wrangler deploy --dry-run` — bundles and checks the route table survived. **It does not resolve
+   KV/D1 ids against the account.** Measured from this checkout:
+   ```
+   env.LOCKDOWN_KV (84b24c0c1b9e4896b6c6fa41548ac636)   KV Namespace
+   --dry-run: exiting now.                               (exit 0)
+   ```
+   So a deploy from this clone would **succeed** while binding production to a namespace that no
+   longer exists — every KV operation would then throw at runtime. The repo is a loaded gun, not
+   merely stale documentation.
+2. `wrangler dev` — serves the bundle on **local workerd with a local Miniflare KV**. Its
+   `GET /api/devices with ADMIN_TOKEN → 200` assertion therefore reads the local store, never
+   production.
+
+Both gates are structurally incapable of noticing a stale remote binding.
+
+## 6. Root cause
+
+> Production was re-created on 2026-11-30T14:40Z from an incomplete configuration — a fresh KV
+> namespace and D1 database, **no cron triggers**, and **no `d1/schema.sql`** — and an administrator
+> was written into the new KV on 2026-12-01T11:53:36Z by something outside this repository, with a
+> password that no other party holds and that is not derivable from the repo (300-variant offline
+> test: no match).
+
+Nobody can log in because the only account in the new store was created out of band by an unknown
+writer. There are no admin logs because the audit store did not survive the rebuild **and** because
+neither backend audits authentication. The field devices are locked out for the same reason the
+admin is: their records went with the old namespace.
+
+Ruled out by measurement: Worker down; KV unreadable; missing session secret (would be 503); CORS
+preflight (200, `*`); PBKDF2 `NotSupportedError` from a 210k record (would be 500); login lockout
+(`locked_until: 0`); a wrong `config.json` reaching the Worker (that produces a **404**, which the
+Worker logs — none appears in the tail). **Still open:** whether the operator's client sends the
+request at all. The tail shows zero `/api/auth/login` in the window, while nine agent requests were
+captured in the same window, so the capture was live; but a client that never sends a request and a
+client that was never clicked are indistinguishable from the Worker side. The discriminator is the
+operator's own screen or `%APPDATA%\remote-lockdown-admin\config.json`, which must end in exactly
+`/api`.
+
+## 7. Recovery path (owner-approved commands; nothing here was executed)
+
+**The documented `$NS` is dead.** `docs/SERVERLESS-DEPLOY.md:209` sets
+`NS=84b24c0c1b9e4896b6c6fa41548ac636`; that namespace returns `10013`. Any reset run from that line
+either fails or (without `--remote`) writes to local Miniflare and exits 0. The live value is
+`NS=38b15b23bf2048ee845457e8f522d2b9`.
+
+1. **Get a super-admin session now — break-glass.** The deployment has `ADMIN_TOKEN` set. Send:
+   ```
+   POST /api/auth/login
+   {"token":"<the ADMIN_TOKEN value>"}
+   ```
+   or log in with a username that is **not** a registered admin and `ADMIN_TOKEN` as the password.
+   A registered username (`uncletom`) with `ADMIN_TOKEN` as its password is **refused by design**
+   (`matched = … || (!admin && matchesAdminToken(env, payload.password))`), so that attempt must not
+   be mistaken for "break-glass is broken". Break-glass is exempt from the username lockout and
+   counted against the IP only, so a locked account cannot deny recovery.
+2. **Set a known password on `uncletom`** (preserves id/role/created_at):
+   ```
+   NS=38b15b23bf2048ee845457e8f522d2b9
+   npx wrangler kv key get --namespace-id $NS admins --remote > admins.json
+   read -rs -p 'New password: ' PW; echo
+   printf '%s' "$PW" | node scripts/serverless-admin-password.mjs patch admins.json --username uncletom > admins.new.json
+   npx wrangler kv key put --namespace-id $NS admins --path admins.new.json --remote
+   sleep 30
+   printf '%s' "$PW" | node scripts/serverless-admin-password.mjs verify --url https://lockdown-serverless.mainacollins196.workers.dev --username uncletom
+   unset PW
+   ```
+   `verify` is a login round-trip and is the only proof; KV is eventually consistent, so 401s for up
+   to ~60 s after the write are expected (S374 measured 401, 401, 200).
+3. **Restore the cron before anything else that changes state** (no backups exist without it):
+   correct `[triggers]` in `wrangler.toml`, then `npx wrangler triggers deploy`.
+4. **Apply the schema:** `npx wrangler d1 execute lockdown --remote --file=d1/schema.sql` → 7 tables.
+5. **Re-enrol the field devices.** No backup object exists to restore from; assume the fleet must
+   re-enrol once enrolment works again.
+6. **Repair the repo so this cannot recur:** `wrangler.toml:3,4,11,54`; `docs/SERVERLESS-DEPLOY.md:209`;
+   `docs/SERVERLESS-D1-CUTOVER.md:29,62`; `brain.py refute` B-157 (it still records the dead
+   infrastructure as *confirmed, real-media*). Historical artifacts are history and stay as-is.
+7. **Consider auditing authentication** in both backends — otherwise "no admin logs" survives the fix.
+
+## 8. Open questions only the owner can answer
+
+1. Was the 2026-11-30T14:40Z rebuild deliberate (fresh start / re-enrolment expected), and from which
+   machine or session? Nothing in this repository records it.
+2. Who wrote the `uncletom` record on 2026-12-01T11:53:36Z, and with what password?
+3. Did anyone actually click Sign in during the 06:16–06:21Z tail window? A client that never sent the
+   request and a client that was never clicked look identical from the Worker.
+4. Is the admin surface the Electron app's `config.json` value (`…workers.dev/api`, no doubled or
+   missing `/api`) or a separately hosted dashboard? The Worker serves no dashboard (`GET /` 404).

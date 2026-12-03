@@ -3452,7 +3452,7 @@ beliefs:
     PE with COFF TimeDateStamp 2026-11-12T15:16:16Z (sha256 39a29b35…), which predates the S271, S284
     and S287 agent fixes.'
   domain: deployment/worker
-  status: confirmed
+  status: refuted
   evidence_level: real-media
   provenance: wrangler deploy output (version 6a113a90…), live HTTPS smoke against https://lockdown-serverless.mainacollins196.workers.dev,
     and a PE header parse of the served agent giving TimeDateStamp 2026-11-12T15:16:16Z. docs/artifacts/s288-worker-deployed.txt
@@ -3461,9 +3461,12 @@ beliefs:
   last_verified: '2026-11-18'
   commit_ref: null
   supersedes: null
-  superseded_by: null
+  superseded_by: B-212
   dependents: []
   notes: ''
+  refuted_on: '2026-12-03'
+  refute_evidence: 'S376: wrangler deployments list / versions view / kv namespace list / d1 list / GET
+    /scripts/lockdown-serverless/schedules; docs/artifacts/s376-login-outage-diagnosis.txt'
 - id: B-158
   statement: 'E-LOCK-SCREEN is verified-on-hardware (S289): an interactive console sign-in on a locked
     MOLE is REFUSED because the interactive account is disabled. Evidence is Windows'' own Security log:
@@ -4588,6 +4591,132 @@ beliefs:
   source: S372
   asserted: '2026-11-26'
   last_verified: null
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-212
+  statement: 'The Worker lockdown-serverless is deployed at https://lockdown-serverless.mainacollins196.workers.dev,
+    but the deployment described here no longer exists: production was re-created on 2026-11-30T14:40Z
+    with KV 38b15b23bf2048ee845457e8f522d2b9 (not 84b24c0c…), D1 133c4620-78e5-4339-9afb-e667f841092f
+    (num_tables 0, not 979c503f…), no cron schedules (schedules: []), and compatibility_date 2026-11-25/nodejs_compat
+    (S376).'
+  domain: deployment/worker
+  status: confirmed
+  evidence_level: real-media
+  provenance: 'S376: wrangler deployments list (history starts 2026-11-30T14:40:59Z), versions view 61c0e1bf
+    (bindings 38b15b23…/133c4620…, compat 2026-11-25), kv namespace list (only 38b15b23…), d1 list (num_tables
+    0), GET /scripts/lockdown-serverless/schedules ([])'
+  source: refutes B-157
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: B-157
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-213
+  statement: 'The only live Worker admin is uncletom, written out of band on 2026-12-01T11:53:36Z with
+    id 7949fab86 (9 hex chars; generateId() yields 32) and a µs-precision created_at, so no code in this
+    repo wrote it; its password is not derivable from the repo (PBKDF2 over the record''s own salt/iterations:
+    300 variants from 60 repo-derived and conventional candidates, no match).'
+  domain: deployment/worker
+  status: confirmed
+  evidence_level: real-media
+  provenance: 'S376: wrangler kv key get admins --remote (38b15b23…); offline PBKDF2-SHA256 with the record''s
+    salt + 100000 iterations'
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-214
+  statement: 'wrangler deploy --dry-run does not resolve KV namespace or D1 ids against the account: it
+    exits 0 while binding the deleted namespace 84b24c0c…, so a deploy from this checkout would bind production
+    to a non-existent store. verify-worker.sh runs only that dry-run plus a local Miniflare wrangler dev,
+    so no repo gate can detect a stale remote binding.'
+  domain: deployment/worker
+  status: confirmed
+  evidence_level: real-media
+  provenance: S376 measurement, see docs/artifacts/s376-login-outage-diagnosis.txt
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-215
+  statement: 'Neither backend audits authentication: serverless/worker.ts handleAuthLogin and server/src/routes/auth.js
+    contain no audit call, so a successful or failed admin login leaves no trace; and the Worker''s audit
+    store lives in KV (audit:*/audit_index), so replacing the KV namespace destroys the audit log.'
+  domain: security/audit
+  status: confirmed
+  evidence_level: real-media
+  provenance: S376 measurement, see docs/artifacts/s376-login-outage-diagnosis.txt
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-216
+  statement: 'wrangler''s d1 list num_tables field is not authoritative: measured 2026-12-03 it still
+    reported num_tables 0 for database 133c4620 immediately after d1/schema.sql had been applied (sqlite_master
+    count = 7). Table presence must be counted with a query, not read from the listing API.'
+  domain: tooling
+  status: confirmed
+  evidence_level: real-media
+  provenance: 'S377 execution: scripts/worker-remote-state.sh run live (FAIL then PASS), wrangler d1 execute/triggers
+    deploy read back'
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-217
+  statement: scripts/verify-worker.sh now calls scripts/worker-remote-state.sh, which asks the account
+    read-only whether the KV namespace in wrangler.toml exists, whether the D1 database has user tables
+    (counted from sqlite_master), and whether the deployed Worker has cron schedules; it fails by name
+    and exits 1 on any mismatch, and exits 2 with a loud SKIP when wrangler is unauthenticated, so the
+    check can never be silently green.
+  domain: tooling
+  status: confirmed
+  evidence_level: real-media
+  provenance: 'S377 execution: scripts/worker-remote-state.sh run live (FAIL then PASS), wrangler d1 execute/triggers
+    deploy read back'
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
+  commit_ref: null
+  supersedes: null
+  superseded_by: null
+  dependents: []
+  notes: ''
+- id: B-218
+  statement: 'Production was repaired on 2026-12-03 (S377): serverless/d1/schema.sql was applied to D1
+    133c4620-78e5-4339-9afb-e667f841092f (7 user tables: admins, audit, commands, devices, enrollment_claims,
+    locations, nonces) and the cron trigger 0 * * * * was restored with wrangler triggers deploy; the
+    schedules endpoint then returned one schedule. The admin credential and the wiped device records were
+    NOT touched.'
+  domain: deployment/worker
+  status: confirmed
+  evidence_level: real-media
+  provenance: 'S377 execution: scripts/worker-remote-state.sh run live (FAIL then PASS), wrangler d1 execute/triggers
+    deploy read back'
+  source: ''
+  asserted: '2026-12-03'
+  last_verified: '2026-12-03'
   commit_ref: null
   supersedes: null
   superseded_by: null

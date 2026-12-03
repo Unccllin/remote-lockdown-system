@@ -10668,3 +10668,271 @@ conditions is a diagnosability defect in its own right.
   path by which any enrolled agent can ever be updated.
 
 ---
+
+## Session 376 — 2026-12-03
+
+### RULE-ZERO — understanding logged before code changes
+
+**Read**: `.devin/graph/current-state.md`, `.devin/PENDING-RULING.md` (no open items — task mode),
+`scripts/check-ruling.sh`, `serverless/worker.ts` (`handleAuthLogin`, `tryBreakGlassLogin`,
+`handleCreateFirstAdmin`, dispatched route table), `serverless/admin-auth.ts` (`makeAdmin`,
+`pbkdf2Hash`, `requireSessionSecret`, `signAdminToken`, `verifyAdminToken`, `BREAK_GLASS_ADMIN_ID`),
+`serverless/kv-store.ts` (`listAdmins`, `recordLoginFailure`/`recordIpLoginFailure`,
+`isIpLoginLocked`/`isUsernameLoginLocked`, `LOGIN_FAIL_LIMIT_*`, `rememberNonce`,
+`claimEnrollmentToken`, `AUDIT_KEY`/`AUDIT_KEY_PREFIX`/`AUDIT_INDEX_KEY`), `serverless/http.ts`
+(`generateId`, `jsonResponse` CORS), `serverless/backup.ts` (`backupObjectKey`),
+`server/src/routes/auth.js`, `server/src/config/env.js` (`checkSecret('JWT_SECRET', 32)`),
+`dashboard/src/pages/LoginPage.jsx`, `dashboard/src/api/client.js`, `electron/main.js`,
+`electron/config.js`, `electron/setup-wizard.js` (`normalizeWorkerUrl`, `validateWorkerUrl`),
+`electron/setup.html` (v1.0.5 inline normalization), `scripts/serverless-admin-password.mjs`,
+`docs/SERVERLESS-DEPLOY.md` §Rollback/§reset, `docs/SERVERLESS-D1-CUTOVER.md`,
+`scripts/verify-worker.sh`, `serverless/wrangler.toml`, `docs/artifacts/s374-*`, `s375-*`.
+Live (owner-granted `wrangler login`, read-only): `whoami`, `deployments list`, `versions view`,
+`kv namespace list`, `kv key list/get --remote`, `secret list`, `d1 list`, `r2 bucket list`,
+`GET /scripts/lockdown-serverless/schedules`, `tail` (5 min), `deploy --dry-run`, plus browser-shaped
+HTTP probes of `/api/auth/login` variants.
+
+**Finding**: the login code is correct and the deployment underneath it was replaced. Six
+independent faults share one symptom, and the repo describes a deployment that no longer exists —
+including in a `wrangler.toml` that `--dry-run` accepts while binding a dead namespace.
+
+### IMPLEMENT
+
+- No production state changed and no source file modified: this session was diagnosis only
+  (the objective forbids secret/KV/D1/deploy writes without owner approval).
+- Added `docs/artifacts/s376-login-outage-diagnosis.txt` — every command, its output, the redaction
+  rules, the recovery path with the corrected namespace, and the open owner-only questions.
+
+### VERIFY
+
+- `POST /api/auth/login` (wrong creds) → 401 `{"error":"Invalid credentials…"}`, 0.92 s.
+- `/api/api/auth/login`, `/auth/login`, `GET /api/auth/login` → 404 `{"error":"Not found"}`.
+- `OPTIONS /api/auth/login` → 200, `access-control-allow-origin: *`.
+- `GET /api/health` → 200 `serverless:true`; `GET /api/setup/status` → 200 `admins:1`.
+- `wrangler deployments list` → 6 entries, all 2026-11-30T14:40:59Z–14:41:56Z.
+- `versions view 61c0e1bf…` → KV `38b15b23…`, D1 `133c4620…`, compat `2026-11-25`.
+- `wrangler kv namespace list` → only `38b15b23…`; `84b24c0c…` → `10013 namespace not found`.
+- `wrangler d1 list` → `133c4620…`, `num_tables: 0`; `979c503f…` → `7404 database could not be found`.
+- `kv key list` (live) → 10 keys, no `devices`, no `audit:*`/`audit_index`.
+- live `admins` → one record `uncletom`, `pbkdf2_iterations 100000`, salt 16 B, hash 32 B,
+  `created_at 2026-12-01T11:53:36.691786Z`, id `7949fab86` (9 hex; `generateId()` yields 32).
+- offline PBKDF2 over the record's own salt/iterations: 300 variants (60 repo-derived/conventional
+  candidates × trailing-\n / \r\n / spaces) → **no match**.
+- `login_fail:user:uncletom {count:1,locked_until:0}`, `login_fail:ip:41.90.172.60 {count:3,locked_until:0}`
+  — this session's probes; no lockout active.
+- `GET /scripts/lockdown-serverless/schedules` → `{"schedules":[]}` (repo declares `0 * * * *`).
+- `tail` 06:17:09Z–06:39:32Z → **9 ×** `POST /api/agent/checkin` **401** (8 from `197.248.20.135`,
+  1 from `41.90.103.203`, Nairobi KE), 0 × `/api/auth/login`, `exceptions: 0`.
+- `deploy --dry-run` from this checkout → **exit 0** binding `LOCKDOWN_KV (84b24c0c…)` (dead).
+- `r2 object get lockdown-backups/backups/{2026-11-29,11-30,12-01,12-02}T03-00-00-000Z.rmlb` → absent.
+- Not runnable on this host: `scripts/test_serverless_admin_password.py` (no `agent/.venv`, no system
+  pytest), dashboard Vitest/Playwright (no `dashboard/node_modules`, no browsers, no libnspr).
+  Not claimed as passing.
+
+### Fog cleared this session
+
+- The deployment was re-created out of band at 2026-11-30T14:40Z: fresh KV `38b15b23…`, fresh D1
+  `133c4620…` with **0 tables**, Worker history starting 14:40:59Z, compat date `2026-11-25`.
+- The live cron trigger set is **empty** — no retention, no purge, no alerts, **no backups**; the
+  absent backup objects are a consequence, not a naming mismatch.
+- The only admin (`uncletom`) was written into the new KV on 2026-12-01T11:53:36Z by a writer outside
+  this repo (9-hex id, µs timestamp), with a password that 300 repo-derived candidates do not match.
+- The login endpoint, break-glass gate, CORS and lockout logic all behave exactly as the code says.
+- Field devices are orphaned and retrying: nine 401 check-ins from two Nairobi IPs over 22 minutes.
+- "No admin logs" is both a wipe (audit lives in the destroyed KV) and a design gap (no backend
+  audits authentication).
+- `wrangler deploy --dry-run` does not validate KV/D1 ids, so this clone would deploy production into
+  an outage; `verify-worker.sh` runs dry-run + local `wrangler dev`, so no gate can see remote state.
+
+### Fog remaining
+
+- Which surface the operator's client uses, and whether it sends the request at all — the Worker saw
+  zero `/api/auth/login` in a window that captured agent traffic. Not resolvable from the edge.
+- Who performed the 2026-11-30 rebuild and the 2026-12-01 admin write; no trace, commit or brain entry
+  records either.
+- Whether any backup exists under a different key/date than the four probed (the cron being empty
+  makes "none" the expected answer).
+- The pre-rebuild fleet is presumed unrecoverable: re-enrolment is the assumed path.
+- D1 cutover documents still describe `979c503f…` as applied with 6 tables.
+
+### Debt items closed
+
+- None. No ledger item was closed this session; nothing here is tracked by a debt entry.
+
+### Debt items still open
+
+- D-120
+- D-129
+- D-130
+- D-134
+- D-225
+
+### Blockers
+
+- **Owner approval** for any remediation write: `d1/schema.sql --remote`, `wrangler triggers deploy`,
+  the `uncletom` password rewrite, device re-enrolment. The objective forbids production writes
+  before approval.
+- **Unknown owner of the live credential** — the identity of the 2026-12-01 writer is not recorded
+  anywhere in the repo.
+- Unchanged: D-120/D-129/D-130 need hardware or the owner's signing certificate; D-134 needs a USB
+  drive and a serial rig; D-225's trigger is unmeasured.
+
+### Failure attribution
+
+- **Layer 2 (context provision), the primary failure of this session.** The repo's operational
+  documents encode resource ids that died on 2026-11-30 while presenting them as current, and
+  `--dry-run` cannot contradict them. **Harness change**: any doc that names a live resource id
+  should be regenerated from `wrangler` output, or carry the date it was last verified, and
+  `verify-worker.sh` should resolve ids against the account when credentials are present.
+- **Layer 4 (verification feedback).** `verify-worker.sh` validates a local Miniflare store and a
+  bundle, so a stale remote binding is invisible to every gate and stayed green for three days.
+  **Harness change**: add an authenticated, read-only `wrangler` check (namespace exists, D1
+  `num_tables > 0`, `schedules` non-empty) to the worker verification path.
+- **Layer 5 (state management).** An out-of-band infrastructure rebuild left no trace/commit/brain
+  record, so the next session had to rediscover production from scratch. **Harness change**: assert
+  that the ids in `wrangler.toml` resolve before a session may claim a deploy or a reset.
+
+### Session artifacts
+
+- docs/artifacts/s376-login-outage-diagnosis.txt
+- docs/artifacts/s376-worker-tail-agent-checkins.json
+
+### Next session opening
+
+- Get owner approval, then restore the cron trigger and apply `d1/schema.sql --remote` to
+  `133c4620…` **before** any password rewrite, so the first thing the fixed deployment does is
+  schedule a backup; then break-glass with `{"token":"<ADMIN_TOKEN>"}` and set a known `uncletom`
+  password against `NS=38b15b23bf2048ee845457e8f522d2b9`.
+
+---
+
+## Session 377 — 2026-12-03
+
+### RULE-ZERO — understanding logged before code changes
+
+**Read**: `docs/artifacts/s376-login-outage-diagnosis.txt` (the diagnosis being amended),
+`serverless/wrangler.toml`, `docs/SERVERLESS-DEPLOY.md` (§Rollback, §resetting a Worker admin
+password), `docs/SERVERLESS-D1-CUTOVER.md` (§stage 0), `scripts/verify-worker.sh`,
+`serverless/d1/schema.sql`, and the live account (`wrangler whoami --json`, `kv namespace list`,
+`d1 list --json`, `d1 execute`, `triggers deploy`, the schedules endpoint).
+
+**Finding**: the repo's correctness had no purchase on production. `deploy --dry-run` accepts a dead
+KV id and `wrangler dev` reads a local Miniflare store, so the 2026-11-30 re-creation was invisible to
+every gate; and the docs' projection path pointed at a namespace that answers `10013`.
+
+### IMPLEMENT
+
+- `serverless/wrangler.toml`: KV `84b24c0c…` → `38b15b23…`, D1 `979c503f…` → `133c4620…`,
+  `compatibility_date` `2024-01-01` → `2026-11-25`, `nodejs_compat_v2` → `nodejs_compat`, with the
+  measurement date and the failure mode recorded in comments beside each id.
+- `scripts/worker-remote-state.sh` (new): read-only account check — KV namespace resolves, D1 has
+  user tables (counted from `sqlite_master`), deployed Worker has cron schedules. Exit 0 pass /
+  1 named FAIL / 2 loud SKIP when unauthenticated. `--selftest` exercises the parsers on fixtures
+  with no network.
+- `scripts/verify-worker.sh`: calls the new check after the local smoke and maps 0/1/2 to
+  pass/FAIL/loud-skip, so "not verified" can never read as "passed".
+- `docs/SERVERLESS-DEPLOY.md`: live `NS=`, "this is live state, check it first", and the `10013`
+  vs local-Miniflare double failure mode; rollback row corrected (the namespace and buckets did not
+  survive here).
+- `docs/SERVERLESS-D1-CUTOVER.md`: the "schema applied, 6 tables" row marked NOT APPLIED on the live
+  database with the measured `num_tables: 0`; stage-0 block kept as history and annotated with the
+  S376 re-measurement and the consequence.
+- Production (owner-requested amendments): `d1/schema.sql --remote` applied to `133c4620…`; cron
+  `0 * * * *` restored with `wrangler triggers deploy` (triggers only — the deployed code version was
+  deliberately not replaced, because no test runner exists on this host to validate a code change).
+
+### VERIFY
+
+- `wrangler deploy --dry-run` → `env.LOCKDOWN_KV (38b15b23…)`, exit 0 (was the dead id).
+- `grep -rn '^id = "84b24c0c\|^database_id = "979c503f' serverless/` → no match;
+  `grep -rn 'NS=84b24c0c' docs/` → no match (historical mentions remain only as annotated history).
+- `worker-remote-state.sh --selftest` → 6 parser checks PASS offline.
+- `worker-remote-state.sh` **before** Amendment 3 → exit 1, naming `D1 … has 0 tables` and
+  `NO cron trigger` (the gate has teeth).
+- `wrangler d1 execute lockdown --remote --file=d1/schema.sql` → `num_tables: 7`.
+- `wrangler triggers deploy` → `Deployed lockdown-serverless triggers · schedule: 0 * * * *`.
+- Read back from Cloudflare: schedules endpoint → `[{"cron":"0 * * * *","created_on":"2026-12-03T07:18:03Z"}]`;
+  `sqlite_master` → admins, audit, commands, devices, enrollment_claims, locations, nonces.
+- `worker-remote-state.sh` after Amendment 3 → 3 PASS, exit 0.
+- `./scripts/verify-worker.sh` end to end → exit 0: bundle built (244K), routes present, workerd
+  serving, 5 public/protected smoke checks, 2 PBL `/v1` checks, download route routed, **and the new
+  remote-state section PASSing inside it**.
+- `bash -n` clean on both scripts.
+- **Admin credential reset and proven (owner-supplied value, never recorded):** the supplied password
+  did NOT match the stored hash — 6 encoding variants (raw, LF, CRLF, leading/trailing space) and 80
+  writer-quirk combinations (salt base64-decoded vs as-utf8 × iterations 1k…600k × SHA-256/512 × raw/LF)
+  all returned no match — so the record was never derived from it. `scripts/serverless-admin-password.mjs
+  patch` preserved id/role/created_at and changed only salt/hash at 100000 iterations;
+  `wrangler kv key put --remote` printed `Resource location: remote`; the tool's `verify` login
+  round-trip returned **200, role=super-admin, token issued**.
+- With that session: `GET /api/devices` → `200 []`, `GET /api/admins` → the one `uncletom` record,
+  `GET /api/setup/status` → `admins:1`, and **`GET /api/audit` → `200 []` immediately after a
+  successful login**, which proves the missing-login-audit gap instead of inferring it.
+
+### Fog cleared this session
+
+- The repo and the account now agree; a deploy from this checkout binds the live resources.
+- The verification gap is closed: a stale binding, an empty schema and a missing cron are now named
+  failures in `make verify-worker`, with a loud SKIP when unauthenticated.
+- Production has its schema (7 tables) and its hourly cron again, so retention, alerts and the 03:00
+  backup can run; enrolment can write `enrollment_claims` again.
+- `wrangler d1 list`'s `num_tables` is not authoritative — it reported 0 for a 7-table database,
+  which made the first version of the new gate fail a repaired deployment (belief B-216).
+
+### Fog remaining
+
+- **Resolved later in this session (see VERIFY):** the `uncletom` credential was reset and proven by a
+  login round-trip. The value is held by the owner and is deliberately not recorded here.
+- Field devices are still unenrolled; they can now enrol, but nothing has been re-enrolled.
+- `/api/download/agent-installer` and `/api/download/service` return **404** (measured after the
+  repair; `agent` and `installer` return 200). The service-install path has no blob to serve, and this
+  host has no build artifacts (`agent/dist/` is empty), so re-publishing needs a Windows build host.
+- Authentication is still unaudited in both backends (a code change that cannot be run on this host).
+- Who rebuilt the stack on 2026-11-30T14:40Z and who wrote the admin on 2026-12-01T11:53Z is still
+  unrecorded anywhere.
+
+### Debt items closed
+
+- None. No ledger item was closed this session; nothing here is tracked by a debt entry.
+
+### Debt items still open
+
+- D-120
+- D-129
+- D-130
+- D-134
+- D-225
+
+### Blockers
+
+- **A Windows build host** to rebuild `lockdown-installer.exe` / the service wrapper and republish the
+  two missing KV blobs; nothing on this host can produce them.
+- **Hardware/access** for field-device re-enrolment.
+- **Test runners absent on this host** (`dashboard/node_modules`, `agent/.venv`, pytest, `make`) block
+  any verifiable change to Worker or server code, which is why login auditing was documented instead
+  of shipped.
+
+### Failure attribution
+
+- **Layer 4 (verification feedback), the primary failure this session fixed.** A gate that checks a
+  local Miniflare store cannot fail on a production replacement, and a dry-run that does not resolve
+  ids cannot fail on a deleted namespace. **Harness change**: `worker-remote-state.sh` is now part of
+  `verify-worker.sh`, and its SKIP is exit 2 rather than a pass.
+- **Layer 4 again, this session's own mistake.** The new gate's first version trusted
+  `d1 list --json num_tables` and reported a repaired database as broken. **Harness change**: count
+  from `sqlite_master`, and keep the offline `--selftest` so a parser bug is cheap to catch.
+- **Layer 2 (context provision).** Docs asserted resource state ("App … Applied 2026-11-26") with no
+  measurement date, which read as current three days after it ceased to be true. **Harness change**:
+  live-state sections now carry the date they were measured.
+
+### Session artifacts
+
+- docs/artifacts/s377-amendments.txt
+
+### Next session opening
+
+- Republish the two missing binaries from a Windows build host (`scripts/publish-serverless-binaries.mjs
+  --dir agent/dist`), then verify `/api/download/{agent-installer,service}` return 200 with sizes, and
+  add login auditing to both backends in a checkout that has the suites installed.
+
+---

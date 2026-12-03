@@ -196,8 +196,8 @@ becomes authoritative instead of eventually consistent. The rest of the migratio
 | The deploy is broken | `npx wrangler rollback` (previous version), then `make verify-worker` locally |
 | Data is wrong after a deploy | Restore from the last good backup — see `docs/SERVERLESS-BACKUP.md`. Restore is a merge: it does not remove records added after the backup |
 | A secret is compromised | Rotate it, redeploy, and re-enrol only if it was `AGENT_KEY_PEPPER` or the update key |
-| **The last super-admin password is lost** | There is no recovery and no API reset (`PATCH /api/admins/:id` takes `role` only; `scripts/set-admin-password.js` is **SQLite-only** and cannot help a Worker). Two doors: log in as any *unregistered* username with `ADMIN_TOKEN` as the password (break-glass), or rewrite the hash in the `admins` KV value with `scripts/serverless-admin-password.mjs` — see below |
-| Everything is wrong | `npx wrangler delete` — the KV namespace and both buckets are separate and survive it |
+| **The last super-admin password is lost** | There is no recovery and no API reset (`PATCH /api/admins/:id` takes `role` only; `scripts/set-admin-password.js` is **SQLite-only** and cannot help a Worker). Two doors: break-glass — send `{"token":"<ADMIN_TOKEN>"}` (or any *unregistered* username with `ADMIN_TOKEN` as the password; a registered username with `ADMIN_TOKEN` is refused by design) — or rewrite the hash in the `admins` KV value with `scripts/serverless-admin-password.mjs`, see below |
+| Everything is wrong | `npx wrangler delete` — the KV namespace and both buckets are separate and survive it. **Measured 2026-12-03 (S376): they did not survive here** — production was re-created on 2026-11-30T14:40Z with a new KV (`38b15b23…`) and a new D1 (`133c4620…`), and the old device and audit records are gone. Do not treat this row as a guarantee |
 
 ### Resetting a Worker admin password
 
@@ -205,8 +205,18 @@ becomes authoritative instead of eventually consistent. The rest of the migratio
 `pbkdf2_iterations` and leaves `id`/`username`/`role`/`created_at` untouched (a shutdown of
 `authorisation` is not a password concern). It reads the password from stdin, never argv.
 
+**`NS` below is live state, not a constant.** Verified 2026-12-03 (S376): the account holds exactly
+one namespace, `38b15b23bf2048ee845457e8f522d2b9`. The value this section used before
+(`84b24c0c1b9e4896b6c6fa41548ac636`) belongs to the deployment destroyed on 2026-11-30T14:40Z and now
+answers `10013 namespace not found` — a reset run against it either errors or, without `--remote`,
+writes to the local Miniflare store and exits 0, which reads exactly like success. Check it first:
+
 ```bash
-NS=84b24c0c1b9e4896b6c6fa41548ac636          # from wrangler.toml
+npx wrangler kv namespace list        # the id used below must appear in this list
+```
+
+```bash
+NS=38b15b23bf2048ee845457e8f522d2b9          # live id, verified 2026-12-03 (S376); NOT a constant
 npx wrangler kv key get --namespace-id $NS admins --remote > admins.json      # the only copy — keep it
 read -rs -p 'New password: ' PW; echo
 printf '%s' "$PW" | node scripts/serverless-admin-password.mjs patch admins.json --username uncletom > admins.new.json

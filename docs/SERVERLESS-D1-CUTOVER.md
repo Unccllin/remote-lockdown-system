@@ -26,7 +26,7 @@ immediately (it is a correctness gap), **cost** binds only above a few hundred d
 
 | Element | State |
 |---|---|
-| Schema for devices, commands, locations, audit, admins, nonces | **Applied** 2026-11-26 to `lockdown` (WEUR, `979c503f-4f95-464e-845f-dae56ba0520b`); 6 tables, 9 named indexes |
+| Schema for devices, commands, locations, audit, admins, nonces | **APPLIED 2026-12-03 (S377)** to the live database — 7 user tables confirmed by querying `sqlite_master`. It was **absent** until then: `lockdown` had been re-created as `133c4620-78e5-4339-9afb-e667f841092f` at 2026-11-30T14:40:28Z with `num_tables: 0`, and the 2026-11-26 application below belonged to the previous database `979c503f-…`, which no longer exists (`7404 database could not be found`). Re-verify after any infrastructure re-creation |
 | Replay protection preferring D1 when bound | **Live and tested** — falls back to the key-value marker when unbound |
 | Expired-nonce purge in the cron tick | **Live and tested** (no-op without a binding) |
 | Reading and writing devices/commands/locations from D1 | Not started |
@@ -56,7 +56,13 @@ npx wrangler d1 execute lockdown --command "SELECT name FROM sqlite_master WHERE
 
 **What this proves**: the schema is valid SQL for D1's SQLite build. Nothing else.
 
-### Stage 0 result — done 2026-11-26
+### Stage 0 result — 2026-11-26, and the S376 correction (2026-12-03)
+
+**The record below no longer describes production.** That database (`979c503f-…`) was destroyed with
+the rest of the deployment on 2026-11-30T14:40Z, and its replacement
+`133c4620-78e5-4339-9afb-e667f841092f` was created **without the schema**, so the exit condition
+below is currently NOT met. A session that trusts this section would believe replay protection is
+relational while the table it INSERTs into does not exist.
 
 ```
 npx wrangler d1 create lockdown      -> created in WEUR, database_id 979c503f-4f95-464e-845f-dae56ba0520b
@@ -68,6 +74,20 @@ SELECT name,type FROM sqlite_master  -> exit condition MET
       locations_created, locations_device_created)
 npx wrangler deploy                  -> env.DB (lockdown) D1 Database bound, version b0bdc068
 ```
+
+Re-measured 2026-12-03 (S376), live and authoritative:
+
+```
+npx wrangler d1 list      -> lockdown  133c4620-78e5-4339-9afb-e667f841092f
+                             created 2026-11-30T14:40:28Z   num_tables 0
+npx wrangler d1 execute lockdown --remote --command "select count(*) from sqlite_master where type='table'"
+                          -> 0
+```
+
+***Was*** this a live hazard? Yes, until 2026-12-03T07:1xZ: while the table was absent, `rememberNonce()`
+and `claimEnrollmentToken()` threw on every call, because both take the `if (env.DB)` branch and
+INSERT into a table that was not there. The schema was applied that morning (S377) and the tables now
+exist; the paragraph above describes the state a session would have found before it.
 
 **And the binding is actually used, not merely attached.** Replay protection writes a nonce row per
 signed agent request; across two real MOLE check-ins:
