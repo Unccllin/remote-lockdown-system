@@ -1,0 +1,47 @@
+s378-merge-blocker-and-audit-race.txt — F-19 (master's tree blocked a merge) and F-25 (the audit
+index's lost-update race, documented not fixed)
+branch: sisyphus/rework  date: 2026-12-03T11:42:02Z
+
+=== F-19: what was blocking, and what was done about it ===
+  master's working tree before (in the master checkout):
+    4a725ca fix(serverless,docs): point the repo at the live Worker and gate remote state
+     .devin/brain/BELIEFS.md                            |  17 +-
+    M docs/README.md            (one index row, uncommitted)
+    ?? docs/BACKEND-COMPLEXITY-AND-NAVIGATION.md  (282 lines, untracked)
+  Why that blocks: this branch also edits docs/README.md, so a merge would refuse a checkout
+  with that file modified. Untracked work is also one 'git checkout' away from being lost.
+
+  The document was adopted rather than deleted — sha256 identical on both sides:
+    branch copy: 0075d0a9e6649450729b9b677865376cf25c7ccd3f1808d61cfc3f8989f91d08  -
+    original     0075d0a9e6649450729b9b677865376cf25c7ccd3f1808d61cfc3f8989f91d08  (measured before removal)
+  commit: be6d476 docs: adopt the backend-complexity map, so master's tree can be clean
+
+  master's working tree after:
+    0 modified/untracked paths (0 = clean)
+
+  Master's history did not move until the approved merge — reflog:
+    a5d3879 HEAD@{2026-12-03 14:15:09 +0300}: merge sisyphus/improvements: Fast-forward
+
+=== F-25: the race, at the site where a reader meets it ===
+  1472:export async function addAuditEntry(
+  1473-  env: Env,
+  1474-  deviceId: string,
+  1475-  action: string,
+  1476-  detail: string,
+  1477-  actor: string = 'admin',
+  1478-): Promise<void> {
+  249:// status. This prevents the checkin handler's read-modify-write of the
+  1461: * KNOWN LIMITATION (F-25, S378). The index is ONE KV key written read-modify-write, so two calls
+  1466: * Two real fixes exist — a per-entry index (keys already carry ids; readers would list by prefix
+
+  How many call sites the index write serves (each is a chance to lose an entry):
+    worker.ts call sites: 29
+
+  The two candidate fixes, and why neither was taken in this session:
+    a per-entry index — keys already carry ids, so readers would list by prefix instead of
+      parsing one key. Correct under concurrency, but it changes the read path (ADR-005) and
+      the retention/GDPR rewrites that walk the index.
+    the serialized mutation queue — reuses existing machinery, but that queue is exactly what
+      wedged in D-225; putting audit writes on it trades a lost entry for a possible stall.
+  Choosing between them is a decision, so the race is documented in code and here rather than
+  fixed with the nearest wrapper. No behaviour change in this session.

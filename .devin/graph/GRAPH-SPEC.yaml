@@ -411,9 +411,11 @@ verification_nodes:
 # validator rejects is a trap for the next author (it advertised `verified-in-sandbox` for months
 # while the validator accepted only `verified-in-ci`).
 #   verified-in-unit-test  — mocked tests pass
-#   verified-in-ci         — a CI or sandbox run; no physical machine was involved
-#   verified-on-hardware   — a run artifact from a machine. Virtual hardware counts, and
-#                            verification_note names the tier when it is a cloud VM.
+#   verified-in-ci         — a CI run; no machine was involved
+#   verified-in-sandbox    — a run on a cloud VM. Emulated, per the AGENTS.md ladder
+#                            (assumed < code-read < spec-checked < emulated < real-media < hardware),
+#                            so it is NOT hardware verification and never counts as it.
+#   verified-on-hardware   — a run artifact from a PHYSICAL machine
 #   unverified             — no test coverage at all
 
 enforcement_paths:
@@ -423,12 +425,12 @@ enforcement_paths:
     component: C-AGENT
     entry_function: "agent.encrypt_folder"
     verified_by: [V-AGENT, V-HW-HARNESS]
-    status: verified-on-hardware
-    hardware_artifact_ref: "agent/hw_test_artifact_azure.json"
-    verification_note: "Run on an Azure Windows 11 VM — virtual hardware, the 'emulated' rung of
-      the AGENTS.md evidence ladder. It proves the code path under a real Windows kernel; it does
-      not prove physical-machine behaviour (disk, firmware, drivers). Re-running on a physical
-      machine would raise this claim, not repeat it."
+    status: verified-in-sandbox
+    sandbox_artifact_ref: "agent/hw_test_artifact_azure.json"
+    verification_note: "Run on an Azure Windows 11 VM — emulated, per the AGENTS.md evidence
+      ladder. It proves the code path under a real Windows kernel; it does not prove
+      physical-machine behaviour (disk, firmware, drivers). Demoted from verified-on-hardware in
+      S378 because a VM run is not that rung; a physical re-run would raise the claim."
     risk_notes: "D-011 CLOSED: Verified on Azure Windows 11 VM. 3 files \
                 encrypted/decrypted in 33ms."
 
@@ -478,11 +480,12 @@ enforcement_paths:
     component: C-AGENT
     entry_function: "agent.start_lock_guardian"
     verified_by: [V-AGENT, V-HW-HARNESS]
-    status: verified-on-hardware
-    hardware_artifact_ref: "agent/hw_test_artifact_azure.json"
-    verification_note: "Run on an Azure Windows 11 VM — virtual hardware, the 'emulated' rung of
-      the AGENTS.md evidence ladder. The guardian's re-lock loop is proven under a real Windows
-      kernel; it is not proven against a physical machine's own power or input stack."
+    status: verified-in-sandbox
+    sandbox_artifact_ref: "agent/hw_test_artifact_azure.json"
+    verification_note: "Run on an Azure Windows 11 VM — emulated, per the AGENTS.md evidence
+      ladder. The guardian's re-lock loop is proven under a real Windows kernel; it is not proven
+      against a physical machine's own power or input stack. Demoted from verified-on-hardware in
+      S378 because a VM run is not that rung."
     risk_notes: "D-007 CLOSED: Verified on Azure Windows 11 VM. Guardian ran \
                 12s with re-lock."
 

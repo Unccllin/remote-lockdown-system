@@ -620,6 +620,11 @@ def assert_complete_phases_have_artifacts(results_dir: Path) -> None:
 
 VALID_ENFORCEMENT_STATUSES = {
     "verified-on-hardware",
+    # S378: a run on a cloud VM. The AGENTS.md evidence ladder puts emulated below real-media and
+    # hardware, so a VM run is NOT hardware verification — it was labelled that way for E-ENCRYPT
+    # and E-GUARDIAN until the claim was demoted, and redefining "hardware" to include a VM would
+    # have contradicted the ladder to keep a number.
+    "verified-in-sandbox",
     "verified-in-unit-test",
     "verified-in-ci",
     "unverified",
@@ -1151,7 +1156,7 @@ def report_convergence(graph: dict | None = None) -> dict:
     The three convergence dimensions:
       1. Phases:       all 17 must be COMPLETE
       2. Debt:         all debt items must be CLOSED
-      3. Enforcement:  all 13 paths must be verified-on-hardware
+      3. Enforcement:  all 13 paths must be verified-on-hardware (a sandbox/VM run is not that)
 
     The project is "converged" only when all three reach 100%. Right now
     enforcement paths are the gap — most are verified-in-unit-test only.
@@ -1166,6 +1171,7 @@ def report_convergence(graph: dict | None = None) -> dict:
     phases_complete = sum(1 for p in phases if p.get("status") == "COMPLETE")
     debts_closed = sum(1 for d in debts if d.get("status") == "CLOSED")
     enforce_on_hw = sum(1 for e in enforcement if e.get("status") == "verified-on-hardware")
+    enforce_in_sandbox = sum(1 for e in enforcement if e.get("status") == "verified-in-sandbox")
     enforce_in_unit = sum(1 for e in enforcement if e.get("status") == "verified-in-unit-test")
     enforce_unverified = sum(1 for e in enforcement if e.get("status") == "unverified")
     # S264: a path can be short of hardware verification *by decision* rather than by pending work.
@@ -1197,6 +1203,7 @@ def report_convergence(graph: dict | None = None) -> dict:
         "debt": {"closed": debts_closed, "total": len(debts)},
         "enforcement": {
             "on_hardware": enforce_on_hw,
+            "in_sandbox": enforce_in_sandbox,
             "in_unit_test": enforce_in_unit,
             "unverified": enforce_unverified,
             "by_design": len(enforce_by_design),

@@ -780,3 +780,41 @@ class TestClaimedClosuresAreReal:
         # the same claim passes once the hash is a known orphan (S149 rewrite baseline)
         trace = self._project(tmp_path, claim, ledger_status="CLOSED", orphans="deadbeefcafe\n")
         assert_claimed_closures_are_real(trace, tmp_path)
+
+
+class TestSandboxVerificationIsNotHardware:
+    """S378/F-04: a cloud-VM run is the emulated rung, not hardware verification.
+
+    The two paths verified on an Azure Windows 11 VM were labelled `verified-on-hardware`, and the
+    generated current-state.md then reported "11 of 13 verified on hardware". The evidence ladder in
+    AGENTS.md puts emulated below real-media and hardware, so the label was one rung too high. The
+    fix demoted them to `verified-in-sandbox`; these tests make that status valid and make it
+    impossible to count a sandbox path as hardware again.
+    """
+
+    def _graph(self, statuses):
+        return {
+            "enforcement_paths": [
+                {"id": f"E-T{i}", "name": f"path-{i}", "status": s} for i, s in enumerate(statuses)
+            ],
+            "debt_items": [],
+        }
+
+    def test_sandbox_status_is_valid_and_needs_no_hardware_artifact(self):
+        # No hardware_artifact_ref: a sandbox claim must not be held to the hardware evidence rule.
+        assert_enforcement_path_status(self._graph(["verified-in-sandbox"]))
+
+    def test_sandbox_status_does_not_count_as_hardware(self):
+        statuses = ["verified-on-hardware", "verified-in-sandbox", "verified-in-unit-test"]
+        report = _graph_assert.report_convergence(
+            {**self._graph(statuses), "phase_nodes": [{"id": "P0", "status": "COMPLETE"}]}
+        )
+        assert report["enforcement"]["on_hardware"] == 1
+        assert report["enforcement"]["in_sandbox"] == 1
+        assert report["enforcement"]["in_unit_test"] == 1
+
+    def test_an_unknown_status_is_still_rejected(self):
+        """Widening the enum must not have made it permissive."""
+        with pytest.raises(GraphViolationError) as exc:
+            assert_enforcement_path_status(self._graph(["verified-on-a-vm"]))
+        assert "verified-on-a-vm" in str(exc.value)

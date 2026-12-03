@@ -1,0 +1,43 @@
+s378-f04-evidence-tier.txt — F-04: two paths were claiming hardware verification from a VM run
+branch: sisyphus/rework  date: 2026-12-03T11:41:04Z
+
+=== before (the state the auditor objected to) ===
+  GRAPH-SPEC: E-ENCRYPT and E-GUARDIAN carried status: verified-on-hardware with
+              hardware_artifact_ref: agent/hw_test_artifact_azure.json
+  current-state.md: "11 of 13 enforcement paths are verified-on-hardware" and
+                    "The 11 already verified on hardware" listing both of them.
+  AGENTS.md:        "emulated is not hardware-verified" (the evidence ladder).
+  The two claims contradicted each other, and a comment edit in the first pass made it worse
+  by redefining virtual hardware as hardware. That is what this rework replaces.
+
+=== now: the two paths are at the emulated rung, and the counts follow ===
+  GRAPH-SPEC.yaml:428:    status: verified-in-sandbox
+  GRAPH-SPEC.yaml:483:    status: verified-in-sandbox
+  sandbox_artifact_ref fields: 2
+  current-state: 30:**The project is NOT converged, and the remaining gap is a decision, not pending work.** All phases are complete and 65 of 70 debt items are closed; **9 of 13 enforcement paths are `verified-on-hardware`**, 2 more are `verified-in-sandbox` (a cloud VM — emulated, not a physical machine), and the other 2 are documented as **not hardware-verifiable** without a sacrificial machine (see the ceilings below). That is the honest ceiling under the current hardware policy — not a queue.
+  current-state: 39:**The 2 paths verified on VIRTUAL hardware (`verified-in-sandbox`)** — a cloud VM: the emulated rung of the evidence ladder, which proves the code path under a real Windows kernel but not physical-machine behaviour:
+  current-state: 46:**The 9 already verified on hardware:**
+
+=== the status is a validated member, and it does not count as hardware ===
+  621:VALID_ENFORCEMENT_STATUSES = {
+  622-    "verified-on-hardware",
+  623-    # S378: a run on a cloud VM. The AGENTS.md evidence ladder puts emulated below real-media and
+  624-    # hardware, so a VM run is NOT hardware verification — it was labelled that way for E-ENCRYPT
+  625-    # and E-GUARDIAN until the claim was demoted, and redefining "hardware" to include a VM would
+  626-    # have contradicted the ladder to keep a number.
+  627-    "verified-in-sandbox",
+  628-    "verified-in-unit-test",
+  629-    "verified-in-ci",
+  58 tests: ..........................................................               [100%]
+  new class: ...                                                                      [100%]
+
+=== teeth: with the enum reverted, the demoted status is a NAMED I3 failure ===
+    ✗ 1 violation(s) found:
+    [I3] enforcement_path_status_valid: Enforcement path E-ENCRYPT has invalid status 'verified-in-sandbox'
+  (restored)
+  after restore:   ✓ All invariants pass.
+
+=== what a VM run is now allowed to claim ===
+  verified-in-sandbox: accepted with no hardware_artifact_ref, excluded from the hardware
+  count, and printed in its own table with the note that it is emulated. Raising the claim
+  needs a physical run, which the ledger's E-ENCRYPT/E-GUARDIAN rows now say explicitly.

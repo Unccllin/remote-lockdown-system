@@ -227,6 +227,8 @@ def generate_convergence_status(graph: dict) -> str:
 
     enforcement = get_enforcement_paths(graph)
     hw_verified = [e for e in enforcement if e.get("status") == "verified-on-hardware"]
+    # S378: a cloud-VM run is the emulated rung of the evidence ladder, not hardware verification.
+    sandbox_verified = [e for e in enforcement if e.get("status") == "verified-in-sandbox"]
     unit_tested = [e for e in enforcement if e.get("status") == "verified-in-unit-test"]
     hw_count = len(hw_verified)
     enforcement_total = len(enforcement)
@@ -260,13 +262,19 @@ def generate_convergence_status(graph: dict) -> str:
         by_design = [e for e in unit_tested if e.get("verification_ceiling")]
         pending = [e for e in unit_tested if not e.get("verification_ceiling")]
 
+        sandbox_clause = (
+            f", {len(sandbox_verified)} more are `verified-in-sandbox` "
+            f"(a cloud VM — emulated, not a physical machine)"
+            if sandbox_verified
+            else ""
+        )
         if by_design and not pending:
             lines.append(
                 f"**The project is NOT converged, and the remaining gap is a decision, "
                 f"not pending work.** All phases are complete and {debt_status}; "
                 f"**{hw_count} of {enforcement_total} enforcement paths are "
-                f"`verified-on-hardware`**, and the other {len(by_design)} are "
-                f"documented as **not hardware-verifiable** without a sacrificial "
+                f"`verified-on-hardware`**{sandbox_clause}, and the other {len(by_design)} "
+                f"are documented as **not hardware-verifiable** without a sacrificial "
                 f"machine (see the ceilings below). That is the honest ceiling under "
                 f"the current hardware policy — not a queue."
             )
@@ -309,6 +317,24 @@ def generate_convergence_status(graph: dict) -> str:
                 if len(risk) > 80:
                     risk = risk[:77] + "..."
                 lines.append(f"| {e['id']} | {e['name']} | {e['status']} | {risk} |")
+            lines.append("")
+
+        if sandbox_verified:
+            lines.append(
+                f"**The {len(sandbox_verified)} paths verified on VIRTUAL hardware "
+                f"(`verified-in-sandbox`)** — a cloud VM: the emulated rung of the evidence "
+                f"ladder, which proves the code path under a real Windows kernel but not "
+                f"physical-machine behaviour:"
+            )
+            lines.append("")
+            lines.append("| ID | Name | Artifact | Note |")
+            lines.append("|----|------|----------|------|")
+            for e in sandbox_verified:
+                artifact = e.get("sandbox_artifact_ref") or e.get("hardware_artifact_ref", "—")
+                note = " ".join((e.get("verification_note") or "").split())
+                if len(note) > 80:
+                    note = note[:77] + "..."
+                lines.append(f"| {e['id']} | {e['name']} | {artifact} | {note} |")
             lines.append("")
 
         if hw_verified:

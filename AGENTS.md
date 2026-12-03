@@ -889,8 +889,11 @@ harness in `simulate` style, four tags: `E-EFFECTIVENESS`, `E-OFFLINE-QUEUE`, `E
 
 A **second window** ran the four other stub-based tags — `E-DECRYPT`, `E-ACK`, `E-RECOVERY`,
 `E-DEADMAN` — again on FRANKENSTEIN: **4 passed, 0 failed** (8/8, 17/17, 14/14, 6/6 assertions),
-artifact `agent/hw_test_artifact_frankenstein_win2.json`. Graph: **11/13 enforcement paths
-`verified-on-hardware`** (was 3/13 before these two windows), each citation re-verified by I3 opening
+artifact `agent/hw_test_artifact_frankenstein_win2.json`. Graph at the time: 11/13 enforcement paths
+`verified-on-hardware`; **S378 demoted two of those (E-ENCRYPT, E-GUARDIAN) to
+`verified-in-sandbox`**, because their evidence is an Azure Windows 11 VM and a VM is the *emulated*
+rung of the ladder below, not hardware. Today: **9 on hardware, 2 on virtual hardware, 2 at a
+documented ceiling.** Each citation re-verified by I3 opening
 the artifact.
 
 **Only `E-BCD` and `E-HP-UEFI` remain `verified-in-unit-test`, and deliberately.** Both were ELIGIBLE

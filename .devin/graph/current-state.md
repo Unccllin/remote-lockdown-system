@@ -25,9 +25,9 @@
 |-----------|------|-------|------------|
 | Phases (P0–P16) | 17 | 17 | ✓ |
 | Debt items | 65 | 70 | ✗ |
-| Enforcement paths (on hardware) | 11 | 13 | ✗ |
+| Enforcement paths (on hardware) | 9 | 13 | ✗ |
 
-**The project is NOT converged, and the remaining gap is a decision, not pending work.** All phases are complete and 65 of 70 debt items are closed; **11 of 13 enforcement paths are `verified-on-hardware`**, and the other 2 are documented as **not hardware-verifiable** without a sacrificial machine (see the ceilings below). That is the honest ceiling under the current hardware policy — not a queue.
+**The project is NOT converged, and the remaining gap is a decision, not pending work.** All phases are complete and 65 of 70 debt items are closed; **9 of 13 enforcement paths are `verified-on-hardware`**, 2 more are `verified-in-sandbox` (a cloud VM — emulated, not a physical machine), and the other 2 are documented as **not hardware-verifiable** without a sacrificial machine (see the ceilings below). That is the honest ceiling under the current hardware policy — not a queue.
 
 **The 2 paths with a documented verification ceiling (a failed run damages state the test cannot undo):**
 
@@ -36,14 +36,19 @@
 | E-BCD | bcd-lockdown | NOT hardware-verified by decision (S264). A failed run rewrites this machine's boot con... |
 | E-HP-UEFI | hp-uefi-lockdown | NOT hardware-verified by decision (S264). The test sets a FIRMWARE Setup Password that ... |
 
-**The 11 already verified on hardware:**
+**The 2 paths verified on VIRTUAL hardware (`verified-in-sandbox`)** — a cloud VM: the emulated rung of the evidence ladder, which proves the code path under a real Windows kernel but not physical-machine behaviour:
+
+| ID | Name | Artifact | Note |
+|----|------|----------|------|
+| E-ENCRYPT | file-encryption | agent/hw_test_artifact_azure.json | Run on an Azure Windows 11 VM — emulated, per the AGENTS.md evidence ladder. ... |
+| E-GUARDIAN | lock-guardian | agent/hw_test_artifact_azure.json | Run on an Azure Windows 11 VM — emulated, per the AGENTS.md evidence ladder. ... |
+
+**The 9 already verified on hardware:**
 
 | ID | Name | Artifact |
 |----|------|----------|
-| E-ENCRYPT | file-encryption | agent/hw_test_artifact_azure.json |
 | E-DECRYPT | file-decryption | agent/hw_test_artifact_frankenstein_win2.json#E-DECRYPT-01 |
 | E-LOCK-SCREEN | workstation-lock | docs/artifacts/s289-lock-screen-signin-refused.json#E-LOCK-SCREEN-01 |
-| E-GUARDIAN | lock-guardian | agent/hw_test_artifact_azure.json |
 | E-ACK | command-ack | agent/hw_test_artifact_frankenstein_win2.json#E-ACK-01 |
 | E-RECOVERY | unlock-recovery | agent/hw_test_artifact_frankenstein_win2.json#E-RECOVERY-01 |
 | E-TRACK | covert-tracking | agent/hw_test_artifact_frankenstein_win.json#E-TRACK-01 |
