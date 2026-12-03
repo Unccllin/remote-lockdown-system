@@ -9,6 +9,7 @@ Every document is listed below with a one-line description and a relative link.
 
 | File | Description |
 |------|-------------|
+| [BACKEND-COMPLEXITY-AND-NAVIGATION.md](BACKEND-COMPLEXITY-AND-NAVIGATION.md) | Manager-facing map of the backend: what the pieces are, why it is more complex than it looks, the six structural causes, the 2026-11-30 worked example, the workaround playbook (situation → procedure → proof), where the truth lives (commands), who owns what, and the seven gaps to fund. Start here if you are not the engineer. |
 | [ARCHITECTURE-V2.md](ARCHITECTURE-V2.md) | Firmware-persistent anti-theft system architecture (V2), synthesized from primary UEFI/bootkit sources. |
 | [SECURITY.md](SECURITY.md) | Security architecture and threat model — assets, threats, and mitigations. |
 | [RBAC_ACCESS_MATRIX.md](RBAC_ACCESS_MATRIX.md) | Role-based access control matrix mapping admin roles (viewer, operator, super-admin) to API endpoints and dashboard features. |
