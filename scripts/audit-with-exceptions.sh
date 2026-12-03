@@ -31,6 +31,12 @@ set -euo pipefail
 #   Upgrading to react-router 8.x requires React 19, which is a major framework
 #   upgrade outside the scope of this audit.
 #   See: https://github.com/remix-run/react-router/security/advisories/GHSA-qwww-vcr4-c8h2
+#
+#   S378 (2026-12-03): the dashboard now resolves react-router 7.18.7 (lockfile refresh) and this
+#   advisory no longer fires — the audit reports 0 vulnerabilities. The entry is kept because
+#   npm's merged 7.x/8.x range would flag any 7.x again, and the reasoning below is a property of
+#   this codebase (BrowserRouter only, no RSC APIs) rather than of the version. It should be
+#   deleted when react-router 8 is adopted, which is when the reason stops being true.
 KNOWN_FALSE_POSITIVES="1124282"
 
 # ---------------------------------------------------------------------------
