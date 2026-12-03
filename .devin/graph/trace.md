@@ -10936,3 +10936,125 @@ every gate; and the docs' projection path pointed at a namespace that answers `1
   add login auditing to both backends in a checkout that has the suites installed.
 
 ---
+
+---
+
+## Session 378 — 2026-12-03
+
+### RULE-ZERO — understanding logged before code changes
+
+**Read**: `scripts/verify-worker.sh`, `scripts/worker-remote-state.sh`, `scripts/audit-with-exceptions.sh`,
+`scripts/graph_session.py`, `serverless/worker.ts` (login, cron, audit), `serverless/kv-store.ts`,
+`serverless/backup.ts`, `server/web/src/routes/auth.js`, `server/tests/auth.routes.test.js`,
+`firmware/PblPkg/PblPkg.dec`, `firmware/PblPkg/PblApp/TpmClient.c`, `.github/workflows/{ci,release,windows-artifacts}.yml`,
+`AGENTS.md`, `docs/BACKEND-COMPLEXITY-AND-NAVIGATION.md`, `docs/adr/PBL-DEBT-LEDGER.md`,
+`.devin/graph/GRAPH-SPEC.yaml`, `docs/artifacts/s376-login-outage-diagnosis.txt`.
+**Finding**: the S376 remedy was itself bypassable. `worker-remote-state.sh` exits 2 when unauthenticated,
+and `verify-worker.sh` turned that into one `info` line and then printed "worker verification PASSED" —
+so the only check that can see a rebuilt account was opt-out by not being logged in. Reading the same
+shape in the audit wrapper found the second: every path ended in `exit 0`, and a registry failure's
+payload (`{"error": …}`, no `vulnerabilities` key) parsed as an empty fleet. Both are the failure class
+AGENTS.md records four times, so the session's spine became "a gate that cannot run has not passed".
+
+### IMPLEMENT
+
+All work on `sisyphus/improvements` (a `git worktree`, master untouched), fast-forwarded to master only
+after explicit approval. Eleven commits: F-01 (remote-state verdict extracted and fail-closed), F-02
+(audit wrapper fails closed), F-04 (VM runs labelled as the emulated tier), F-21 (dashboard lockfile
+advisories), F-22/F-23/F-24 (suite no longer rewrites `.devin/memory`, foreign home removed, two tests
+that never ran), F-05 (login auditing on both backends incl. break-glass), F-09 (electron + serverless
+audit gates), F-26 (wrangler/workerd compatibility pin — the gate could not start), F-03/F-27/F-12
+(live-state check in CI, `CLOUDFLARE_API_TOKEN` actually read, opt-in binary publish), F-14..F-17/F-20
+(drift sweep + docs-index test + `docs/INFRA-LOG.md`), F-11/F-08 (backup freshness; unsigned release
+fails), F-25 (audit index race documented at the RMW site), F-19 (adopted the stray doc so master's
+tree is clean).
+
+### VERIFY
+
+Measured on the merged tree: server **922 tests / 57 suites** (coverage 77.54/73.41/83.63/78.37 vs
+floors 66/62/70/67), agent **1009**, dashboard **291 / 33 files** (71.99/67.17/63.90/72.74 vs
+68/61/62/70), electron **42**, serverless **602** + `tsc` exit 0; **25 script suites** pass; graph
+invariants pass; all 8 workflow files parse; `npm audit --audit-level=high` → 0 on dashboard, electron
+and serverless. `verify-worker.sh` end to end: bundle 244K, workerd serving, and the live check reporting
+`[PASS] KV namespace 38b15b23…` / `[PASS] D1 … 7 user tables` / `[PASS] … 1 cron schedule(s)`.
+Teeth measured by reverting each fix: 9/20 gate tests, 3/4 server audit tests, 4/4 worker audit tests,
+2/4 live-state tests, 2/2 memory-isolation tests, 1/1 docs-index test and 1/1 release-policy test fail
+against the pre-fix code.
+
+### Fog cleared this session
+
+- The live deployment is verified from this checkout, not assumed: KV, D1 (7 tables) and the cron
+  trigger all resolve, and the gate that says so is now a standing CI job (`worker-state.yml`).
+- `make verify-worker` had been unable to pass since 4a725ca — `wrangler@4.162.0`'s workerd supports
+  compatibility dates up to 2026-11-20 while `wrangler.toml` declares 2026-11-25. Bumped to `^4.170.0`.
+- Login auditing exists on both backends, including break-glass, which had left no trace anywhere.
+- electron and serverless were outside every audit gate and were carrying a **critical** cross-spawn and
+  a high ws advisory respectively; both are gated now and clean.
+- Every test count in AGENTS.md was wrong; measured numbers replace them and the older blocks are
+  labelled as dated snapshots. The docs index is a test, not a claim.
+- This host holds a wrangler OAuth token (an earlier assumption in this session was wrong, corrected
+  by measurement).
+
+### Fog remaining
+
+- Which ADMIN_TOKEN responsibilities can be split without breaking a live deployment is a decision, not
+  a reading; F-06 is untouched for that reason.
+- Whether browsers-in-Electron can move off `localStorage` without breaking the dashboard's API client
+  is unmeasured (F-07).
+- The Worker's audit index is a single KV key with a read-modify-write, so concurrent writes in one
+  isolate can lose an index entry (F-25, documented at the site).
+- The five OPEN debt items remain hardware- or credential-bound; nothing in this session changed that.
+
+### Debt items closed
+
+None. No ledger item was closed; this session's work is not tracked by a debt entry.
+
+### Debt items still open
+
+- D-120
+- D-129
+- D-130
+- D-134
+- D-225
+
+### Blockers
+
+- **Hardware**: D-120 (real-media BitLocker + VMK lock-state proof), D-129 (real hardware window),
+  D-134 (the HP machine's owner-hierarchy boot). None is reachable from a shell.
+- **Credentials/provisioning**: D-130 (code-signing certificate), D-225 (deployed evidence of a real
+  check-in after an induced stall), F-08's key material.
+- **Host toolchain**: no `make`, no `docker`, no system `pytest`/`ruff`; the Makefile interface cannot
+  run here (`sudo` needs a password). The underlying scripts were run directly instead.
+
+### Failure attribution
+
+- **Layer 4 (verification feedback), the session's own mistake.** The first F-24 fix switched
+  `test_graph_session.py` to the shared runner, which passed its own suite and broke
+  `scripts/test_gate_guards.py`; the full 23-suite sweep caught it only after the targeted test had
+  reported green. **Harness change**: commit only after the full script sweep, not the touched file.
+- **Layer 4 again.** `worker-remote-state.sh` wrote intermediates to fixed `/tmp` names, so a unit test
+  driving the real script overwrote the whoami JSON an operator run had just written, and that run
+  verified a test fixture's account id. **Harness change**: one `mktemp -d` per invocation (done).
+- **Layer 3 (execution environment).** A commit message containing backticks was passed through a
+  double-quoted shell string, so `make verify-worker` executed inside the message and was substituted
+  into it. **Harness change**: author commit messages in a file (`git commit -F`).
+- **Layer 2 (context provision).** The session assumed wrangler was unauthenticated until a run proved
+  otherwise. **Harness change**: measure a credential's presence instead of predicting it.
+
+### Session artifacts
+
+- `docs/artifacts/s378-gate-integrity.txt`
+- `docs/artifacts/s378-dependency-refresh.txt`
+- `docs/artifacts/s378-hygiene.txt`
+- `docs/artifacts/s378-login-audit-and-gates.txt`
+- `docs/artifacts/s378-deployed-state-ci.txt`
+- `docs/artifacts/s378-drift-sweep.txt`
+- `docs/artifacts/s378-backup-and-signing.txt`
+
+### Next session opening
+
+Pick up F-06 (split the static ADMIN_TOKEN into break-glass / setup / uninstall secrets with its own
+audit) — it needs a migration decision and a note in `docs/INFRA-LOG.md` before any code, and the same
+session should decide F-07 (sessions off `localStorage`) rather than starting it blind.
+
+---

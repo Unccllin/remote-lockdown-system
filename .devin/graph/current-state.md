@@ -53,61 +53,47 @@
 | E-AUTO-UPDATE | agent-auto-update | agent/hw_test_artifact_frankenstein_win.json#E-AUTO-UPDATE-01 |
 
 ---
-## Latest session: 377 — 2026-12-03
+## Latest session: 378 — 2026-12-03
 
 ### VERIFY
 
-- `wrangler deploy --dry-run` → `env.LOCKDOWN_KV (38b15b23…)`, exit 0 (was the dead id).
-- `grep -rn '^id = "84b24c0c\|^database_id = "979c503f' serverless/` → no match;
-  `grep -rn 'NS=84b24c0c' docs/` → no match (historical mentions remain only as annotated history).
-- `worker-remote-state.sh --selftest` → 6 parser checks PASS offline.
-- `worker-remote-state.sh` **before** Amendment 3 → exit 1, naming `D1 … has 0 tables` and
-  `NO cron trigger` (the gate has teeth).
-- `wrangler d1 execute lockdown --remote --file=d1/schema.sql` → `num_tables: 7`.
-- `wrangler triggers deploy` → `Deployed lockdown-serverless triggers · schedule: 0 * * * *`.
-- Read back from Cloudflare: schedules endpoint → `[{"cron":"0 * * * *","created_on":"2026-12-03T07:18:03Z"}]`;
-  `sqlite_master` → admins, audit, commands, devices, enrollment_claims, locations, nonces.
-- `worker-remote-state.sh` after Amendment 3 → 3 PASS, exit 0.
-- `./scripts/verify-worker.sh` end to end → exit 0: bundle built (244K), routes present, workerd
-  serving, 5 public/protected smoke checks, 2 PBL `/v1` checks, download route routed, **and the new
-  remote-state section PASSing inside it**.
-- `bash -n` clean on both scripts.
-- **Admin credential reset and proven (owner-supplied value, never recorded):** the supplied password
-  did NOT match the stored hash — 6 encoding variants (raw, LF, CRLF, leading/trailing space) and 80
-  writer-quirk combinations (salt base64-decoded vs as-utf8 × iterations 1k…600k × SHA-256/512 × raw/LF)
-  all returned no match — so the record was never derived from it. `scripts/serverless-admin-password.mjs
-  patch` preserved id/role/created_at and changed only salt/hash at 100000 iterations;
-  `wrangler kv key put --remote` printed `Resource location: remote`; the tool's `verify` login
-  round-trip returned **200, role=super-admin, token issued**.
-- With that session: `GET /api/devices` → `200 []`, `GET /api/admins` → the one `uncletom` record,
-  `GET /api/setup/status` → `admins:1`, and **`GET /api/audit` → `200 []` immediately after a
-  successful login**, which proves the missing-login-audit gap instead of inferring it.
+Measured on the merged tree: server **922 tests / 57 suites** (coverage 77.54/73.41/83.63/78.37 vs
+floors 66/62/70/67), agent **1009**, dashboard **291 / 33 files** (71.99/67.17/63.90/72.74 vs
+68/61/62/70), electron **42**, serverless **602** + `tsc` exit 0; **25 script suites** pass; graph
+invariants pass; all 8 workflow files parse; `npm audit --audit-level=high` → 0 on dashboard, electron
+and serverless. `verify-worker.sh` end to end: bundle 244K, workerd serving, and the live check reporting
+`[PASS] KV namespace 38b15b23…` / `[PASS] D1 … 7 user tables` / `[PASS] … 1 cron schedule(s)`.
+Teeth measured by reverting each fix: 9/20 gate tests, 3/4 server audit tests, 4/4 worker audit tests,
+2/4 live-state tests, 2/2 memory-isolation tests, 1/1 docs-index test and 1/1 release-policy test fail
+against the pre-fix code.
 
 ### Fog cleared this session
 
-- The repo and the account now agree; a deploy from this checkout binds the live resources.
-- The verification gap is closed: a stale binding, an empty schema and a missing cron are now named
-  failures in `make verify-worker`, with a loud SKIP when unauthenticated.
-- Production has its schema (7 tables) and its hourly cron again, so retention, alerts and the 03:00
-  backup can run; enrolment can write `enrollment_claims` again.
-- `wrangler d1 list`'s `num_tables` is not authoritative — it reported 0 for a 7-table database,
-  which made the first version of the new gate fail a repaired deployment (belief B-216).
+- The live deployment is verified from this checkout, not assumed: KV, D1 (7 tables) and the cron
+  trigger all resolve, and the gate that says so is now a standing CI job (`worker-state.yml`).
+- `make verify-worker` had been unable to pass since 4a725ca — `wrangler@4.162.0`'s workerd supports
+  compatibility dates up to 2026-11-20 while `wrangler.toml` declares 2026-11-25. Bumped to `^4.170.0`.
+- Login auditing exists on both backends, including break-glass, which had left no trace anywhere.
+- electron and serverless were outside every audit gate and were carrying a **critical** cross-spawn and
+  a high ws advisory respectively; both are gated now and clean.
+- Every test count in AGENTS.md was wrong; measured numbers replace them and the older blocks are
+  labelled as dated snapshots. The docs index is a test, not a claim.
+- This host holds a wrangler OAuth token (an earlier assumption in this session was wrong, corrected
+  by measurement).
 
 ### Fog remaining
 
-- **Resolved later in this session (see VERIFY):** the `uncletom` credential was reset and proven by a
-  login round-trip. The value is held by the owner and is deliberately not recorded here.
-- Field devices are still unenrolled; they can now enrol, but nothing has been re-enrolled.
-- `/api/download/agent-installer` and `/api/download/service` return **404** (measured after the
-  repair; `agent` and `installer` return 200). The service-install path has no blob to serve, and this
-  host has no build artifacts (`agent/dist/` is empty), so re-publishing needs a Windows build host.
-- Authentication is still unaudited in both backends (a code change that cannot be run on this host).
-- Who rebuilt the stack on 2026-11-30T14:40Z and who wrote the admin on 2026-12-01T11:53Z is still
-  unrecorded anywhere.
+- Which ADMIN_TOKEN responsibilities can be split without breaking a live deployment is a decision, not
+  a reading; F-06 is untouched for that reason.
+- Whether browsers-in-Electron can move off `localStorage` without breaking the dashboard's API client
+  is unmeasured (F-07).
+- The Worker's audit index is a single KV key with a read-modify-write, so concurrent writes in one
+  isolate can lose an index entry (F-25, documented at the site).
+- The five OPEN debt items remain hardware- or credential-bound; nothing in this session changed that.
 
 ### Debt items closed
 
-- None. No ledger item was closed this session; nothing here is tracked by a debt entry.
+None. No ledger item was closed; this session's work is not tracked by a debt entry.
 
 ### Debt items still open
 
@@ -119,35 +105,43 @@
 
 ### Blockers
 
-- **A Windows build host** to rebuild `lockdown-installer.exe` / the service wrapper and republish the
-  two missing KV blobs; nothing on this host can produce them.
-- **Hardware/access** for field-device re-enrolment.
-- **Test runners absent on this host** (`dashboard/node_modules`, `agent/.venv`, pytest, `make`) block
-  any verifiable change to Worker or server code, which is why login auditing was documented instead
-  of shipped.
+- **Hardware**: D-120 (real-media BitLocker + VMK lock-state proof), D-129 (real hardware window),
+  D-134 (the HP machine's owner-hierarchy boot). None is reachable from a shell.
+- **Credentials/provisioning**: D-130 (code-signing certificate), D-225 (deployed evidence of a real
+  check-in after an induced stall), F-08's key material.
+- **Host toolchain**: no `make`, no `docker`, no system `pytest`/`ruff`; the Makefile interface cannot
+  run here (`sudo` needs a password). The underlying scripts were run directly instead.
 
 ### Failure attribution
 
-- **Layer 4 (verification feedback), the primary failure this session fixed.** A gate that checks a
-  local Miniflare store cannot fail on a production replacement, and a dry-run that does not resolve
-  ids cannot fail on a deleted namespace. **Harness change**: `worker-remote-state.sh` is now part of
-  `verify-worker.sh`, and its SKIP is exit 2 rather than a pass.
-- **Layer 4 again, this session's own mistake.** The new gate's first version trusted
-  `d1 list --json num_tables` and reported a repaired database as broken. **Harness change**: count
-  from `sqlite_master`, and keep the offline `--selftest` so a parser bug is cheap to catch.
-- **Layer 2 (context provision).** Docs asserted resource state ("App … Applied 2026-11-26") with no
-  measurement date, which read as current three days after it ceased to be true. **Harness change**:
-  live-state sections now carry the date they were measured.
+- **Layer 4 (verification feedback), the session's own mistake.** The first F-24 fix switched
+  `test_graph_session.py` to the shared runner, which passed its own suite and broke
+  `scripts/test_gate_guards.py`; the full 23-suite sweep caught it only after the targeted test had
+  reported green. **Harness change**: commit only after the full script sweep, not the touched file.
+- **Layer 4 again.** `worker-remote-state.sh` wrote intermediates to fixed `/tmp` names, so a unit test
+  driving the real script overwrote the whoami JSON an operator run had just written, and that run
+  verified a test fixture's account id. **Harness change**: one `mktemp -d` per invocation (done).
+- **Layer 3 (execution environment).** A commit message containing backticks was passed through a
+  double-quoted shell string, so `make verify-worker` executed inside the message and was substituted
+  into it. **Harness change**: author commit messages in a file (`git commit -F`).
+- **Layer 2 (context provision).** The session assumed wrangler was unauthenticated until a run proved
+  otherwise. **Harness change**: measure a credential's presence instead of predicting it.
 
 ### Session artifacts
 
-- docs/artifacts/s377-amendments.txt
+- `docs/artifacts/s378-gate-integrity.txt`
+- `docs/artifacts/s378-dependency-refresh.txt`
+- `docs/artifacts/s378-hygiene.txt`
+- `docs/artifacts/s378-login-audit-and-gates.txt`
+- `docs/artifacts/s378-deployed-state-ci.txt`
+- `docs/artifacts/s378-drift-sweep.txt`
+- `docs/artifacts/s378-backup-and-signing.txt`
 
 ### Next session opening
 
-- Republish the two missing binaries from a Windows build host (`scripts/publish-serverless-binaries.mjs
-  --dir agent/dist`), then verify `/api/download/{agent-installer,service}` return 200 with sizes, and
-  add login auditing to both backends in a checkout that has the suites installed.
+Pick up F-06 (split the static ADMIN_TOKEN into break-glass / setup / uninstall secrets with its own
+audit) — it needs a migration decision and a note in `docs/INFRA-LOG.md` before any code, and the same
+session should decide F-07 (sessions off `localStorage`) rather than starting it blind.
 
 ---
 
