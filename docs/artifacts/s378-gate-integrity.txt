@@ -1,0 +1,52 @@
+s378-gate-integrity.txt — the artifact for the gate-integrity work (Operation Sisyphus)
+branch: sisyphus/improvements  head: 4a725ca
+host: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64  date: 2026-12-03T09:54:12Z
+
+=== 1. the shared verdict table, executed ===
+  code=[0] allow=0 -> verified (gate passes: 0)
+  code=[1] allow=0 -> mismatch (gate passes: 1)
+  code=[2] allow=0 -> unverified (gate passes: 1)
+  code=[3] allow=0 -> mismatch (gate passes: 1)
+  code=[127] allow=0 -> mismatch (gate passes: 1)
+  code=[] allow=0 -> mismatch (gate passes: 1)
+  code=[2] allow=1 -> allowed-unverified
+
+=== 2. the two new suites, on the fixed code ===
+....................                                                     [100%]
+20 passed in 0.59s
+
+=== 3. teeth: the same suites against the PRE-FIX scripts (git HEAD) ===
+  FAILED scripts/test_remote_state_verdict.py::test_gate_sources_the_shared_decision
+  FAILED scripts/test_remote_state_verdict.py::test_gate_has_a_branch_for_every_verdict
+  FAILED scripts/test_remote_state_verdict.py::test_the_skip_as_pass_line_cannot_come_back
+  FAILED scripts/test_remote_state_verdict.py::test_a_missing_verdict_library_fails_before_any_check
+  FAILED scripts/test_audit_gate_fails_closed.py::test_registry_error_is_not_clean
+  FAILED scripts/test_audit_gate_fails_closed.py::test_unparsable_report_is_not_clean
+  FAILED scripts/test_audit_gate_fails_closed.py::test_empty_report_is_not_clean
+  FAILED scripts/test_audit_gate_fails_closed.py::test_report_without_a_vulnerabilities_object_is_not_clean
+  FAILED scripts/test_audit_gate_fails_closed.py::test_a_real_vulnerability_still_fails
+  9 failed, 11 passed in 3.52s
+  (fixed scripts restored)
+
+=== 4. graph invariants after the GRAPH-SPEC verification_note edits ===
+  === Graph Invariant Sweep ===
+  
+    ✓ All invariants pass.
+  
+  Timestamp: 2026-12-03T09:54:17.247603+00:00
+
+=== 5. shell syntax sweep ===
+  bash -n: all 40 scripts OK
+
+=== 6. the dashboard audit gate, against the committed lockfile (npm ci) ===
+  fixed gate:
+    exit=1
+    flagged:   "cross-spawn": {
+    flagged:   "react-router": {
+    flagged:   "react-router-dom": {
+    flagged:   "ws": {
+  original gate (git HEAD) — proves this is a pre-existing dependency finding, not a regression:
+    exit=1
+
+=== 7. script-suite sweep (all scripts/test_*.py, one file at a time) ===
+  all 23 suites passed

@@ -20,11 +20,16 @@
 # your `wrangler login`.
 #
 # Usage:
-#   scripts/verify-worker.sh              # bundle + serve + smoke, then stop
+#   scripts/verify-worker.sh              # bundle + serve + smoke + live state, then stop
 #   scripts/verify-worker.sh --keep       # leave wrangler dev running
+#   scripts/verify-worker.sh --allow-unverified-remote-state
+#                                         # accept an unauthenticated run (the deployed state is
+#                                         # then reported as NOT verified, never as a pass)
 #   WORKER_PORT=8799 scripts/verify-worker.sh
 #
-# Exit code: 0 all checks passed, 1 any failure.
+# Exit code: 0 all checks passed, 1 any failure. A remote-state check that could not run is a
+# failure (S378): before this, an unauthenticated machine printed "worker verification PASSED"
+# while the live KV/D1 bindings and the cron trigger had never been looked at.
 #
 # Copyright (c) 2026 Remote Lockdown System. All rights reserved.
 
@@ -34,11 +39,22 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 2
 
+# The exit-code decision lives in one testable place (scripts/test_remote_state_verdict.py).
+VERDICT_LIB="$REPO/scripts/remote-state-verdict.sh"
+if [ ! -r "$VERDICT_LIB" ]; then
+  echo "ERROR: $VERDICT_LIB is missing — cannot judge the remote-state check, so this run cannot pass" >&2
+  exit 2
+fi
+# shellcheck source=scripts/remote-state-verdict.sh
+. "$VERDICT_LIB"
+
 PORT="${WORKER_PORT:-8799}"
 BASE="http://127.0.0.1:${PORT}"
 ADMIN_TOKEN="smoke-break-glass-token-${PORT}"
 KEEP=0
 FAILED=0
+ALLOW_UNVERIFIED=0
+REMOTE_STATE_UNVERIFIED=0
 
 info() { printf '\033[36m[INFO]\033[0m  %s\n' "$*"; }
 ok()   { printf '\033[32m[OK]\033[0m    %s\n' "$*"; }
@@ -47,6 +63,7 @@ fail() { printf '\033[31m[FAIL]\033[0m  %s\n' "$*" >&2; FAILED=1; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --keep)    KEEP=1; shift ;;
+    --allow-unverified-remote-state) ALLOW_UNVERIFIED=1; shift ;;
     -h|--help) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -205,18 +222,35 @@ info "remote state: does the account still have the resources wrangler.toml name
 # this repo and every gate stays green — which is exactly what happened on 2026-11-30.
 if [ -x "$REPO/scripts/worker-remote-state.sh" ]; then
   "$REPO/scripts/worker-remote-state.sh"
-  case $? in
-    0) ok "remote state matches wrangler.toml" ;;
-    2) info "remote state check SKIPPED — wrangler is not authenticated, so the bindings were NOT verified (this is not a pass)" ;;
-    *) fail "remote state does NOT match wrangler.toml (named failures above) — a deploy from this checkout would diverge from production" ;;
+  RS=$?
+  VERDICT="$(remote_state_verdict "$RS" "$ALLOW_UNVERIFIED")"
+  case "$VERDICT" in
+    verified)
+      ok "remote state matches wrangler.toml"
+      ;;
+    allowed-unverified)
+      REMOTE_STATE_UNVERIFIED=1
+      info "remote state NOT verified — wrangler is not authenticated, and --allow-unverified-remote-state was given. The deployment state is UNPROVEN by this run."
+      ;;
+    unverified)
+      fail "remote state NOT verified — wrangler is not authenticated, so the live KV/D1 bindings and the cron trigger were NOT checked. Run 'npx wrangler login' and re-run, or pass --allow-unverified-remote-state to accept an unproven deployment state (this is not a pass)"
+      ;;
+    *)
+      fail "remote state does NOT match wrangler.toml (exit ${RS}; named failures above) — a deploy from this checkout would diverge from production"
+      ;;
   esac
 else
-  info "scripts/worker-remote-state.sh not found — remote state NOT verified"
+  fail "scripts/worker-remote-state.sh not found — the deployment state was NOT verified, so this run cannot report success"
 fi
 
 echo
 if [ "$FAILED" = "0" ]; then
-  ok "worker verification PASSED — the bundle builds and every checked route answers"
+  if [ "$REMOTE_STATE_UNVERIFIED" = "1" ]; then
+    ok "worker verification PASSED for the bundle and the routes — the DEPLOYED state was NOT verified (explicitly allowed)"
+    info "this run proves the code builds and the routes answer; it says nothing about the account"
+  else
+    ok "worker verification PASSED — the bundle builds, every checked route answers, and the deployed state matches wrangler.toml"
+  fi
   ok "publishing is the one step left, and it needs your \`wrangler login\`:"
   ok "  cd serverless && npx wrangler deploy"
 else

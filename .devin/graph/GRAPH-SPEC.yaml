@@ -406,10 +406,14 @@ verification_nodes:
 # ENFORCEMENT PATH NODES
 # ---------------------------------------------------------------------------
 # These are the actual lockdown features — the core of the system.
-# Each path has a status that tracks how verified it is:
+# Each path has a status that tracks how verified it is. This list must match
+# VALID_ENFORCEMENT_STATUSES in .devin/graph/graph_assert.py: a status this comment offers and the
+# validator rejects is a trap for the next author (it advertised `verified-in-sandbox` for months
+# while the validator accepted only `verified-in-ci`).
 #   verified-in-unit-test  — mocked tests pass
-#   verified-in-sandbox    — E2E/sandbox tests pass (no real hardware)
-#   verified-on-hardware   — run artifact from real machine (NOT YET ACHIEVED)
+#   verified-in-ci         — a CI or sandbox run; no physical machine was involved
+#   verified-on-hardware   — a run artifact from a machine. Virtual hardware counts, and
+#                            verification_note names the tier when it is a cloud VM.
 #   unverified             — no test coverage at all
 
 enforcement_paths:
@@ -421,6 +425,10 @@ enforcement_paths:
     verified_by: [V-AGENT, V-HW-HARNESS]
     status: verified-on-hardware
     hardware_artifact_ref: "agent/hw_test_artifact_azure.json"
+    verification_note: "Run on an Azure Windows 11 VM — virtual hardware, the 'emulated' rung of
+      the AGENTS.md evidence ladder. It proves the code path under a real Windows kernel; it does
+      not prove physical-machine behaviour (disk, firmware, drivers). Re-running on a physical
+      machine would raise this claim, not repeat it."
     risk_notes: "D-011 CLOSED: Verified on Azure Windows 11 VM. 3 files \
                 encrypted/decrypted in 33ms."
 
@@ -472,6 +480,9 @@ enforcement_paths:
     verified_by: [V-AGENT, V-HW-HARNESS]
     status: verified-on-hardware
     hardware_artifact_ref: "agent/hw_test_artifact_azure.json"
+    verification_note: "Run on an Azure Windows 11 VM — virtual hardware, the 'emulated' rung of
+      the AGENTS.md evidence ladder. The guardian's re-lock loop is proven under a real Windows
+      kernel; it is not proven against a physical machine's own power or input stack."
     risk_notes: "D-007 CLOSED: Verified on Azure Windows 11 VM. Guardian ran \
                 12s with re-lock."
 

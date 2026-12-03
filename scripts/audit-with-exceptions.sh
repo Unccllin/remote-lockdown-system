@@ -13,7 +13,8 @@
 # Exit codes:
 #   0  no vulnerabilities, or only documented false positives
 #   1  real vulnerabilities found (not in the exception list)
-#   2  npm audit failed to run
+#   2  the audit could not be evaluated — npm missing, registry unreachable, a failure payload,
+#      unparsable JSON, or a parser crash. An unknown answer is never reported as clean.
 #
 set -euo pipefail
 
@@ -35,18 +36,40 @@ KNOWN_FALSE_POSITIVES="1124282"
 # ---------------------------------------------------------------------------
 # Run npm audit and parse the JSON output.
 # ---------------------------------------------------------------------------
-AUDIT_JSON=$(npm audit --audit-level=high --json 2>/dev/null || true)
+# `npm audit` exits 1 when it finds vulnerabilities, so its status is read but not trusted. What
+# matters is whether the report can be read at all: a registry failure prints `{"error": ...}`,
+# which has no `vulnerabilities` key. Before S378 that payload parsed as an empty fleet and the
+# wrapper printed "no vulnerabilities found", exit 0 — a gate that was green whenever it was broken.
+NPM_RC=0
+AUDIT_JSON=$(npm audit --audit-level=high --json 2>/dev/null) || NPM_RC=$?
 
 if [ -z "$AUDIT_JSON" ]; then
-  echo "ERROR: npm audit produced no output" >&2
+  echo "ERROR: npm audit produced no output (exit ${NPM_RC}) — the audit did not run" >&2
   exit 2
 fi
 
-# Parse with node (always available in npm projects).
-REAL_VULNS=$(node -e "
-const data = JSON.parse(process.argv[1]);
-const known = new Set(process.argv[2].split(/\s+/).filter(Boolean));
-const vulns = data.vulnerabilities || {};
+# Parse with node (always available in npm projects). Parser exit codes:
+#   0 = clean, 3 = real vulnerabilities found (JSON on stdout), anything else = could not read.
+PARSE_RC=0
+PARSED=$(printf '%s' "$AUDIT_JSON" | node -e '
+const fs = require("fs");
+const known = new Set(process.argv[1].split(/\s+/).filter(Boolean));
+let data;
+try {
+  data = JSON.parse(fs.readFileSync(0, "utf8"));
+} catch (e) {
+  console.error("npm audit JSON is not parseable: " + e.message);
+  process.exit(2);
+}
+if (data && data.error) {
+  console.error("npm audit reported an error instead of a report: " + JSON.stringify(data.error));
+  process.exit(2);
+}
+if (!data || typeof data !== "object" || typeof data.vulnerabilities !== "object" || data.vulnerabilities === null) {
+  console.error("npm audit JSON has no vulnerabilities object — nothing was audited");
+  process.exit(2);
+}
+const vulns = data.vulnerabilities;
 
 // Build a set of package names whose vulnerabilities are false positives.
 // A package is a false positive if ALL its via entries are either:
@@ -60,8 +83,8 @@ while (changed) {
     if (falsePositiveNames.has(name)) continue;
     const via = info.via || [];
     const allFP = via.length > 0 && via.every(v => {
-      if (typeof v === 'string') return falsePositiveNames.has(v);
-      const source = v.source ? String(v.source) : '';
+      if (typeof v === "string") return falsePositiveNames.has(v);
+      const source = v.source ? String(v.source) : "";
       return known.has(source);
     });
     if (allFP) {
@@ -77,24 +100,34 @@ for (const [name, info] of Object.entries(vulns)) {
 }
 if (Object.keys(real).length > 0) {
   console.log(JSON.stringify(real, null, 2));
-  process.exit(1);
+  process.exit(3);
 }
-" "$AUDIT_JSON" "$KNOWN_FALSE_POSITIVES" 2>/dev/null || true)
+' "$KNOWN_FALSE_POSITIVES") || PARSE_RC=$?
 
-if [ -n "$REAL_VULNS" ]; then
-  echo "REAL vulnerabilities found (not in false-positive list):"
-  echo "$REAL_VULNS" >&2
-  exit 1
-fi
+case "$PARSE_RC" in
+  0) : ;;
+  3)
+    echo "REAL vulnerabilities found (not in false-positive list):" >&2
+    printf '%s\n' "$PARSED" >&2
+    exit 1
+    ;;
+  *)
+    echo "ERROR: could not evaluate the audit report (parser exit ${PARSE_RC}) — treating the audit as not run" >&2
+    exit 2
+    ;;
+esac
 
-# Check if there were any false positives we suppressed
-TOTAL_VULNS=$(echo "$AUDIT_JSON" | node -e "
-const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const v = data.vulnerabilities || {};
-console.log(Object.keys(v).length);
-" 2>/dev/null || echo "0")
+# Summary line: name how many findings were suppressed, so a reader can see the exceptions are real.
+TOTAL_RC=0
+TOTAL_VULNS=$(printf '%s' "$AUDIT_JSON" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+console.log(Object.keys(data.vulnerabilities || {}).length);
+') || TOTAL_RC=$?
 
-if [ "$TOTAL_VULNS" -gt 0 ]; then
+if [ "$TOTAL_RC" -ne 0 ] || [ -z "$TOTAL_VULNS" ]; then
+  echo "npm audit: no real vulnerabilities found (finding count unavailable)"
+elif [ "$TOTAL_VULNS" -gt 0 ]; then
   echo "npm audit: $TOTAL_VULNS finding(s) — all are documented false positives (see scripts/audit-with-exceptions.sh)"
 else
   echo "npm audit: no vulnerabilities found"
