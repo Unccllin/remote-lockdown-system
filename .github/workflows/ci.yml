@@ -79,10 +79,12 @@ jobs:
       - run: npm ci
 
       # Security: fail the build on known high/critical vulnerabilities.
-      # --audit-level=high means only high+critical findings exit non-zero;
-      # moderate/low are reported but don't block.
-      - name: npm audit (high+)
-        run: npm audit --audit-level=high
+      # S378 follow-up: this lockfile carried a critical cross-spawn advisory (now fixed) and an
+      # install-time tar advisory with no in-range fix, so the server uses the repository's
+      # exception wrapper — which still fails closed on an unreadable report, and on anything not
+      # listed with a reason.
+      - name: npm audit (high+, with documented exceptions)
+        run: ../scripts/audit-with-exceptions.sh
         continue-on-error: false
 
       # Coverage + gate: thresholds live in server/jest.config.js.

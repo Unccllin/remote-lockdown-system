@@ -60,8 +60,8 @@ jobs:
           node-version: 20
           package-manager-cache: false
 
-      - name: Server — npm audit (high+)
-        run: cd server && npm ci && npm audit --audit-level=high
+      - name: Server — npm audit (high+, with documented exceptions)
+        run: cd server && npm ci && ../scripts/audit-with-exceptions.sh
 
       - name: Server — ESLint
         run: cd server && npx eslint src/ tests/ --max-warnings=0
