@@ -1451,6 +1451,24 @@ export async function saveAuditIndex(env: Env, index: AuditIndexEntry[]): Promis
  * ADR-005: the hostname comes from this device's record — one get — instead of scanning the
  * fleet, which since ADR-003 was one index get plus one get per device on every mutation.
  */
+/**
+ * Append an audit entry.
+ *
+ * `actor` is who did it: every existing caller is an administrator, so that stays the default; a
+ * login names the principal it just authenticated, and a break-glass login has no admin record at
+ * all — it is labelled 'break-glass' rather than borrowing a name.
+ *
+ * KNOWN LIMITATION (F-25, S378). The index is ONE KV key written read-modify-write, so two calls
+ * concurrent within an isolate can lose an index entry: the entry's own key is written, the append
+ * is not, and the entry becomes unreachable from GET /api/audit. That applies to every admin action,
+ * not only the login entries added in S378.
+ *
+ * Two real fixes exist — a per-entry index (keys already carry ids; readers would list by prefix
+ * instead of parsing one key) or the serialized mutation queue — and the queue is the one that
+ * wedged in D-225, so this needs a deliberate choice rather than the nearest wrapper. Recorded
+ * instead of papered over: "an audit entry was written" is not "the audit trail is complete under
+ * concurrency".
+ */
 export async function addAuditEntry(
   env: Env,
   deviceId: string,
