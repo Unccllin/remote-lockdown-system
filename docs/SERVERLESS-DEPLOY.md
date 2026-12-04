@@ -116,17 +116,50 @@ with `LOCATION_RETENTION_DAYS=180` set is a misrepresentation with an audit trai
 
 ---
 
-## 4. Stage the binaries the fleet updates from
+## 4. Stage the binaries the fleet downloads from
+
+Four artefacts, all required — the silent enrolment script fetches installer + agent + **service**
+before it runs anything, and the wizard fetches agent + **agent-installer**. A missing one aborts the
+install at the download step, and `install.log` now names the route that 404'd:
+
+| file in `agent/dist` | key | route | store today |
+|---|---|---|---|
+| `lockdown-agent.exe` | `binary:agent` | `/api/download/agent` | KV (16 MB) |
+| `lockdown-installer.exe` | `binary:agent-installer` | `/api/download/agent-installer` | KV |
+| `lockdown-service.exe` | `binary:service` | `/api/download/service` | KV |
+| `lockdown-setup.exe` | `binary:installer` | `/api/download/installer` | **R2** (41 MB) |
+
+**Two stores, and the tool decides which.** Cloudflare caps a KV value at 27 MiB, and the frozen
+installer embeds the agent plus the CLI installer, so it crossed that at 41 MB (S291).
+`readBinary()` in `serverless/worker.ts` therefore reads KV first and falls back to R2 **under the
+identical key**, so the download route does not care where an artefact lives.
+`scripts/publish-serverless-binaries.mjs` writes anything above 25 MiB to R2 and the rest to KV.
 
 ```bash
-# build, then publish to the bucket the Worker reads
-npx wrangler r2 object put lockdown-binaries/binary:/agent --file=agent/dist/lockdown-agent.exe
-npx wrangler r2 object put lockdown-binaries/binary:/installer --file=agent/dist/lockdown-installer.exe
-cp update_signing.pub agent/dist/          # so generated installers pin update_public_key
+# on a Windows machine: PyInstaller cannot cross-compile the .exe files
+pwsh -File scripts/build-windows-artifacts.ps1   # -> agent/dist/*.exe, all one vintage
+
+# then, from a checkout with wrangler auth (this one has it)
+node scripts/publish-serverless-binaries.mjs --dir agent/dist --dry-run   # validates, shows the store
+node scripts/publish-serverless-binaries.mjs --dir agent/dist             # publishes, then verifies
 ```
 
-**Proves**: `/api/download/agent` serves a payload. Without this, the smoke reports it as skipped and
-the fleet cannot self-update — which is a silent fleet-wide failure, not a cosmetic gap.
+The tool refuses a subset, refuses artefacts whose PE build times differ by more than 24 h (the
+mixed-vintage chain that fails silently at the service), and proves the result by fetching each file
+back through the public route and comparing sha256. A KV value can take ~90 s to appear at the edge,
+so it retries for up to five minutes rather than reporting a false failure.
+
+**Or let CI do both**: Actions → *Windows artifacts* → Run workflow → `publish: true`. It builds all
+four on `windows-latest` and runs the same tool, and it fails loudly instead of skipping when
+`CLOUDFLARE_API_TOKEN` (Workers KV Storage: Edit, Account Settings: Read) and
+`CLOUDFLARE_ACCOUNT_ID` are not configured.
+
+`cp update_signing.pub agent/dist/` before building if generated installers should pin
+`update_public_key`; the key itself is published separately in §2.
+
+**Proves**: all five routes answer 200 with the expected size —
+`/api/download/{installer,agent,service,agent-installer,update-key}`. Without them the fleet cannot
+enrol or self-update, and that failure is silent on the device.
 
 ---
 

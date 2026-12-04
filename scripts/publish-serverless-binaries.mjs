@@ -111,12 +111,58 @@ function namespaceId() {
   return match[1];
 }
 
+/**
+ * Cloudflare caps a KV value at 27 MiB. The Worker's readBinary() tries KV first and falls back to
+ * R2 under the *same* key, because the generic installer (which embeds the agent and the CLI
+ * installer) crossed the cap at 41 MB in S291. This tool wrote KV only, so publishing the set would
+ * have failed on exactly that artifact — the one route the silent install path needs.
+ *
+ * 25 MiB is the conservative side of the documented 27 MiB ceiling: an artifact that lands between
+ * the two is written to R2, which the Worker reads just as happily.
+ */
+const KV_MAX_BYTES = 25 * 1024 * 1024;
+
+function bucketName() {
+  const toml = readFileSync(path.join(repoRoot, 'serverless', 'wrangler.toml'), 'utf8');
+  const match = toml.match(/binding\s*=\s*"BINARIES"[\s\S]{0,200}?bucket_name\s*=\s*"([^"]+)"/);
+  if (!match) fail('could not find the BINARIES bucket name in serverless/wrangler.toml');
+  return match[1];
+}
+
 function wrangler(args) {
   return execFileSync('npx', ['--no-install', 'wrangler', ...args], {
     cwd: path.join(repoRoot, 'serverless'),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+/**
+ * Write one artifact to the store that can hold it.
+ *
+ * KV for anything under the ceiling, R2 above it — the Worker reads KV first and falls back to the
+ * same key in R2, so one route serves both without knowing the difference. The authoritative proof
+ * is the fetch-back verification in main(), which compares sha256 through the public route.
+ */
+function publishOne(entry, namespace, bucket) {
+  if (entry.store === 'r2') {
+    // `wrangler r2 object put` is remote by default, and the object name is "<bucket>/<key>".
+    const out = wrangler(['r2', 'object', 'put', `${bucket}/${entry.key}`, '--file', entry.file]);
+    if (/error/i.test(out)) fail(`${entry.key} reported an error: ${out.slice(0, 300)}`);
+    return;
+  }
+  const out = wrangler([
+    'kv', 'key', 'put',
+    '--namespace-id', namespace,
+    entry.key,
+    '--path', entry.file,
+    '--remote',
+  ]);
+  // A KV write can exit 0 while landing in the local store; the confirmation is the evidence.
+  if (!/Writing|Resource location:\s*remote/i.test(out)) {
+    process.stderr.write(out.slice(0, 400) + '\n');
+    fail(`${entry.key} did not confirm a remote write`);
+  }
 }
 
 async function main() {
@@ -129,7 +175,15 @@ async function main() {
     const buf = readFileSync(file);
     const built = peBuiltAt(buf);
     if (!built) fail(`${a.file} is not a PE image (no MZ/PE header) — truncated download?`);
-    return { ...a, file, size: buf.length, built, sha: sha256(buf) };
+    return {
+      ...a,
+      file,
+      size: buf.length,
+      built,
+      sha: sha256(buf),
+      // Above the KV ceiling the Worker serves it from R2 under the identical key.
+      store: buf.length > KV_MAX_BYTES ? 'r2' : 'kv',
+    };
   });
 
   const times = entries.map((e) => e.built.getTime());
@@ -146,7 +200,8 @@ async function main() {
   process.stdout.write('artefacts (all from one build):\n');
   for (const e of entries) {
     process.stdout.write(
-      `  ${e.file.padEnd(24)} ${String(e.size).padStart(10)} B  ${e.built.toISOString()}  ${e.sha.slice(0, 16)}…\n`,
+      `  ${e.file.padEnd(24)} ${String(e.size).padStart(10)} B  ${e.store.toUpperCase().padEnd(2)}  ` +
+        `${e.built.toISOString()}  ${e.sha.slice(0, 16)}…\n`,
     );
   }
   process.stdout.write(`  spread: ${spreadHours.toFixed(2)} h\n`);
@@ -158,21 +213,11 @@ async function main() {
 
   // ---------------------------------------------------------------- publish
   const ns = namespaceId();
+  const bucket = entries.some((e) => e.store === 'r2') ? bucketName() : null;
   for (const e of entries) {
-    process.stdout.write(`publishing ${e.key} … `);
+    process.stdout.write(`publishing ${e.key} to ${e.store.toUpperCase()} … `);
     try {
-      const out = wrangler([
-        'kv', 'key', 'put',
-        '--namespace-id', ns,
-        e.key,
-        '--path', e.file,
-        '--remote',
-      ]);
-      if (!/Writing|Resource location:\s*remote/i.test(out)) {
-        process.stdout.write('UNEXPECTED OUTPUT\n');
-        process.stderr.write(out.slice(0, 400) + '\n');
-        fail(`${e.key} did not confirm a remote write`);
-      }
+      publishOne(e, ns, bucket);
       process.stdout.write('ok\n');
     } catch (err) {
       process.stdout.write('FAILED\n');

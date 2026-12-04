@@ -142,6 +142,46 @@ def test_it_reads_the_namespace_from_wrangler_toml():
     assert "wrangler.toml" in source
 
 
+# ---------------------------------------------------------------------------
+# Where each artefact is stored (S378 follow-up)
+# ---------------------------------------------------------------------------
+# Cloudflare caps a KV value at 27 MiB. The generic installer embeds the agent and the CLI
+# installer and crossed it at 41 MB (S291), which is why the Worker's readBinary() tries KV first
+# and falls back to R2 under the identical key. This tool used to write KV only, so publishing the
+# set failed on precisely the artifact the silent install path downloads first.
+
+
+def test_an_artefact_over_the_kv_ceiling_is_planned_for_r2(tmp_path):
+    write_set(tmp_path, stamp=NOW)
+    make_pe(tmp_path / "lockdown-setup.exe", NOW, size=26 * 1024 * 1024)
+
+    result = run(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    lines = {
+        name: next(line for line in result.stdout.splitlines() if name in line)
+        for name in ARTEFACTS
+    }
+    assert " R2 " in lines["lockdown-setup.exe"]
+    for small in ("lockdown-agent.exe", "lockdown-installer.exe", "lockdown-service.exe"):
+        assert " KV " in lines[small], f"{small} should stay in KV: {lines[small]}"
+
+
+def test_the_kv_ceiling_stays_below_cloudflares_limit():
+    source = SCRIPT.read_text()
+    assert "KV_MAX_BYTES" in source
+    # 25 MiB — the conservative side of the documented 27 MiB ceiling.
+    assert "25 * 1024 * 1024" in source
+
+
+def test_the_bucket_name_comes_from_wrangler_toml():
+    # Same single-source-of-truth rule as the namespace id: a redeployment must not leave a stale
+    # bucket name behind in a publish tool.
+    source = SCRIPT.read_text()
+    assert "bucket_name" in source
+    assert "lockdown-binaries" not in source
+
+
 if __name__ == "__main__":
     from script_test_runner import run as run_suite
 
