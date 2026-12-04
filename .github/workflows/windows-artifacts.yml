@@ -57,6 +57,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # The publish step shells out to `npx --no-install wrangler`, so wrangler has to be installed
+      # here — this job otherwise needs no Node at all. Gated on the input so a tag push only builds
+      # and does not pay for the install.
+      - name: Set up Node (publish only)
+        if: ${{ inputs.publish == true }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: serverless/package-lock.json
+
+      - name: Install wrangler (publish only)
+        if: ${{ inputs.publish == true }}
+        working-directory: serverless
+        run: npm ci
+
       # F-12 (S378): this job built the binaries and published them nowhere, which is why
       # /api/download/agent-installer and /api/download/service returned 404 while the agent and
       # installer routes served an older set. It stays opt-in on purpose: writing production KV on
