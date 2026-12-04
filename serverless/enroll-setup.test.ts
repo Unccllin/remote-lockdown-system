@@ -294,3 +294,48 @@ describe('unlock key selection', () => {
     expect(/keys\s*\.find\(/.test(src)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A missing artefact must be named, not reduced to a status code
+// ---------------------------------------------------------------------------
+// Measured 2026-12-04: the live deployment had no `binary:service` blob, so
+// /api/download/service answered 404 with {"error":"service binary not available — upload via
+// wrangler kv:key put"}. Invoke-WebRequest discards that body, so install.log recorded only
+// "…(404) Not Found" and the cause took a screenshot and a source read to find. These assertions
+// pin the two properties that fix it: every required download goes through one helper, and the
+// helper carries the Worker's own explanation into the trap line.
+describe('a failed download names the artefact', () => {
+  async function scriptBody(gui = false): Promise<string> {
+    const worker = await getWorker();
+    const env = gui ? { ...makeEnv(), INSTALLER_GUI: 'true' } : makeEnv();
+    const resp = await worker.fetch(req('/api/enroll/setup.ps1'), env);
+    return resp.text();
+  }
+
+  it('routes every required download through Get-Artifact', async () => {
+    const body = await scriptBody();
+    expect(body).toContain('function Get-Artifact {');
+    // The URL stays literal in the script (greppable, and the error names it); only the
+    // invocation is wrapped so the response body is not discarded.
+    expect(body).toContain("Get-Artifact '__URL__/api/download/installer'");
+    expect(body).toContain("Get-Artifact '__URL__/api/download/agent'");
+    expect(body).toContain("Get-Artifact '__URL__/api/download/service'");
+    expect(body).not.toContain("Invoke-WebRequest '__URL__/api/download/service'");
+    expect(body).not.toContain("Invoke-WebRequest '__URL__/api/download/agent'");
+  });
+
+  it('carries the response body from both PowerShell generations', async () => {
+    const body = await scriptBody();
+    // PowerShell 7 puts the body on ErrorDetails; 5.1 needs the response stream. The script
+    // runs under whichever the target machine has, so both paths must exist.
+    expect(body).toContain('$_.ErrorDetails.Message');
+    expect(body).toContain('GetResponseStream()');
+    expect(body).toContain('throw "$Url failed: $detail"');
+  });
+
+  it('names the artefact in the wizard path too', async () => {
+    const body = await scriptBody(true);
+    expect(body).toContain('/api/download/installer failed:');
+    expect(body).toContain('/api/download/agent failed:');
+  });
+});
