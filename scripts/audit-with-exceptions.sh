@@ -47,10 +47,11 @@ KNOWN_FALSE_POSITIVES="1124282"
 # tar — INSTALL/BUILD tooling in three components, never a runtime code path.
 #   electron: `electron-builder` → `tar@^7.5.7`, `node-gyp` → `tar@^7.5.4`; the packaged app ships
 #     `files`/`extraResources`, never node_modules.
-#   server:   `sqlite3@6` → node-pre-gyp → `tar@^7.5.10`, used to extract the prebuilt binary at
-#     install time. tar IS present in the production tree there, so the exemption is not "not
-#     shipped" — it is "no server code path extracts an archive". The advisories are all about
-#     extracting hostile inputs; nothing in server/src calls tar.
+#   server:   `sqlite3@6.0.1` depends on `tar@^7.5.10` DIRECTLY (its prebuild-install path
+#     unpacks the prebuilt binary at install time), and `node-gyp` adds `^7.5.4` for source
+#     builds. sqlite3 is a production dependency, so tar IS in the shipped tree — the exemption
+#     is therefore not "not shipped" but "no runtime code path extracts an archive": nothing in
+#     server/src calls tar, and every advisory here is about extracting hostile input.
 #   npm reports `tar <=8.0.1` as vulnerable (20 advisories), so every 7.x is affected. The patched
 #   releases are 8.0.2+, and `tar@8` is ESM-only (`"type": "module"`, node >=22) while
 #   electron-builder, node-gyp and node-pre-gyp are CommonJS — a blanket override would fail at
